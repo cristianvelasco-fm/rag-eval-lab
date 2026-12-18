@@ -47,3 +47,10 @@ updates:
     commit-message:
       prefix: "build"
       include: "scope"
+    # The project supports Python 3.11 and 3.12; moving the image to another
+    # minor or major version is a deliberate decision. Patch updates still flow.
+    ignore:
+      - dependency-name: "python"
+        update-types:
+          - "version-update:semver-major"
+          - "version-update:semver-minor"
