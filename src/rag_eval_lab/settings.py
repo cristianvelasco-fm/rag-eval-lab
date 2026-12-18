@@ -1,0 +1,21 @@
+from functools import lru_cache
+from pathlib import Path
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    """Runtime configuration, read from `RAG_`-prefixed environment variables."""
+
+    model_config = SettingsConfigDict(env_prefix="RAG_")
+
+    database_url: str = "postgresql+asyncpg://rag:rag@localhost:5432/rag"
+    embedding_model: str = "BAAI/bge-small-en-v1.5"
+    embedding_dim: int = 384
+    data_dir: Path = Path("data")
+    candidates: int = 100
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()

@@ -1,0 +1,27 @@
+from collections.abc import Iterator
+
+import pytest
+
+from rag_eval_lab.settings import Settings, get_settings
+
+
+@pytest.fixture(autouse=True)
+def _clear_settings_cache() -> Iterator[None]:
+    get_settings.cache_clear()
+    yield
+    get_settings.cache_clear()
+
+
+def test_settings_env_override(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("RAG_CANDIDATES", "50")
+    assert Settings().candidates == 50
+    assert get_settings().candidates == 50
+
+
+def test_defaults(monkeypatch: pytest.MonkeyPatch) -> None:
+    for name in ("RAG_CANDIDATES", "RAG_EMBEDDING_DIM", "RAG_EMBEDDING_MODEL"):
+        monkeypatch.delenv(name, raising=False)
+    settings = Settings()
+    assert settings.embedding_dim == 384
+    assert settings.embedding_model == "BAAI/bge-small-en-v1.5"
+    assert settings.candidates == 100
