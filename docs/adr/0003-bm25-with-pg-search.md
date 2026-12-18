@@ -45,8 +45,9 @@ learn how much the ranking function matters, both are needed.
 - The measured BM25 nDCG@10 (0.692) is above the published 0.665. The title is part of
   the indexed text and the analyzer differs slightly, so the setups are close but not
   identical; no parity is claimed.
-- **Known limitation: the BM25 index is shared across `index_name` values.** There is a
-  single index on `chunks`, so document frequencies (and therefore IDF) are computed over
-  all rows of all profiles. This is harmless in v0.1.0, which has a single profile
-  (`fixed-256`), but it would leak statistics between profiles. It must be isolated
-  before adding further chunking profiles in v0.2.0.
+- **Known limitation (resolved by [ADR-0006](0006-bm25-stats-per-profile.md)): the BM25
+  index was shared across `index_name` values.** In v0.1.0 there was a single index on
+  `chunks`, so document frequencies (and therefore IDF) were computed over all rows of
+  all profiles. That was harmless with a single profile (`fixed-256`), but it would have
+  leaked statistics between profiles. `chunks` is now partitioned by `index_name`, so each
+  profile has its own statistics.

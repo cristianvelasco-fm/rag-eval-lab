@@ -9,6 +9,11 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- BM25 statistics are computed per chunking profile instead of over every profile: `chunks`
+  is now LIST-partitioned by `index_name` (migration `0002`,
+  [ADR-0006](docs/adr/0006-bm25-stats-per-profile.md)), so ingesting another profile no
+  longer changes the BM25 scores of existing ones. Existing rows and embeddings are
+  preserved and the single-profile SciFact scores are unchanged.
 - Baseline checks reject a different index (chunking profile), alongside dataset and embedder
   mismatches.
 - Dataset download retries transient network errors (connection failures, timeouts,
@@ -17,6 +22,9 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Ingestion creates the partition of a profile on first use. Profile names must be
+  lowercase letters, digits and hyphens, and the primary key of `chunks` is now
+  `(index_name, id)`.
 - Dependabot no longer proposes Python minor or major bumps of the Docker base image;
   patch updates are still proposed.
 

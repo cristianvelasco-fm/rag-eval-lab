@@ -9,5 +9,6 @@ Decisions are recorded in the style of Michael Nygard: Status, Context, Decision
 | [0003](0003-bm25-with-pg-search.md) | BM25 with pg_search, ts_rank as a baseline | Accepted |
 | [0004](0004-max-aggregation-and-fusion.md) | Max aggregation of chunks and two fusion strategies | Accepted |
 | [0005](0005-per-row-ci-gate.md) | Per-row regression gate in CI | Accepted |
+| [0006](0006-bm25-stats-per-profile.md) | BM25 statistics per profile through LIST partitioning | Accepted |
 
 See also [architecture.md](../architecture.md) and the measured [results](../results.md).

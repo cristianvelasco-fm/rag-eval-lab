@@ -91,7 +91,7 @@ download it again.
 
 ## Data model
 
-Defined in `migrations/versions/0001_initial.py`. Extensions: `vector` and `pg_search`.
+Defined in `migrations/versions/0001_initial.py`; `0002_partition_chunks.py` partitions `chunks`. Extensions: `vector` and `pg_search`.
 
 `documents`
 
@@ -106,7 +106,7 @@ Defined in `migrations/versions/0001_initial.py`. Extensions: `vector` and `pg_s
 
 | Column | Type | Notes |
 |--------|------|-------|
-| `id` | bigserial | Primary key |
+| `id` | bigserial | Primary key together with `index_name` (the partition key) |
 | `index_name`, `doc_id` | text | Foreign key to `documents`, `ON DELETE CASCADE` |
 | `ordinal` | integer | Unique with `(index_name, doc_id)` |
 | `text` | text | Chunk text |
@@ -121,5 +121,7 @@ Indexes on `chunks`:
 | `chunks_tsv_gin_idx` | GIN on `tsv` | `ts_rank` |
 | `chunks_text_bm25_idx` | `pg_search` BM25 on `text` (English stemmer and stopwords), with `index_name` as a literal field | `bm25` |
 
-The BM25 index covers all `index_name` values, so its document statistics are shared
-across profiles; see [ADR-0003](adr/0003-bm25-with-pg-search.md).
+`chunks` is LIST-partitioned by `index_name` (one partition per profile, created on
+ingest), so each profile has its own BM25 statistics; see
+[ADR-0006](adr/0006-bm25-stats-per-profile.md). The indexes are defined once on the parent
+and created on every partition.

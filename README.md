@@ -105,6 +105,7 @@ More detail in [docs/architecture.md](docs/architecture.md).
 | [0003](docs/adr/0003-bm25-with-pg-search.md) | BM25 with `pg_search`, with `ts_rank` kept as a baseline |
 | [0004](docs/adr/0004-max-aggregation-and-fusion.md) | Max aggregation over chunks, RRF and linear fusion side by side |
 | [0005](docs/adr/0005-per-row-ci-gate.md) | Per-strategy regression gate in CI |
+| [0006](docs/adr/0006-bm25-stats-per-profile.md) | BM25 statistics per profile through table partitioning |
 
 The full index is in [docs/adr/README.md](docs/adr/README.md).
 
@@ -123,7 +124,6 @@ make test               # full suite against a separate rag_test database (needs
 ## Known limitations
 
 - **One chunking profile.** Only `fixed-256` exists. SciFact abstracts are short, so chunking has little room to matter on this dataset; a fair chunking comparison needs a corpus with long documents.
-- **BM25 statistics are shared across index profiles.** Inverse document frequency is computed over the whole `chunks` table. This is harmless with one profile and must be fixed before several profiles live side by side.
 - **No reranker and no answer generation yet.** The pipeline stops at retrieval.
 - **One dataset.** The conclusions hold for SciFact and `bge-small`; they are not evidence for other domains or models.
 - **Timings are indicative.** Index and eval durations come from a laptop CPU and are not gated in CI.
