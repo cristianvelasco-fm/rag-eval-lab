@@ -1,4 +1,7 @@
-"""Query a running rag-eval-lab API with SciFact-style questions.
+"""Query a running rag-eval-lab API with SciFact test queries.
+
+The defaults are SciFact test queries whose relevant documents are among the first
+500 corpus documents, which is what the compose stack seeds.
 
 Standard library only: ``python examples/search_client.py --base-url http://localhost:8000``.
 Pass ``--query`` (repeatable) to use your own questions instead of the defaults.
@@ -14,8 +17,8 @@ from collections.abc import Sequence
 from typing import Any
 
 QUERIES = (
-    "0-dimensional biomaterials show inductive properties",
-    "vitamin D deficiency increases the risk of cancer",
+    "Vitamin D deficiency effects the term of delivery.",
+    "Ivermectin is used to treat lymphatic filariasis.",
 )
 STRATEGIES = ("bm25", "hybrid_rrf")
 SNIPPET_CHARS = 90
@@ -51,7 +54,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         action="append",
         dest="queries",
         metavar="TEXT",
-        help="question to search for; repeatable (default: two SciFact-style questions)",
+        help="question to search for; repeatable (default: two SciFact test queries)",
     )
     parser.add_argument("-k", type=int, default=3, help="results per query (default: 3)")
     args = parser.parse_args(argv)
