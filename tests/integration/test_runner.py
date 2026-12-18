@@ -148,6 +148,23 @@ def test_cli_check_rejects_baseline_for_other_embedder(
 
 
 @pytest.mark.usefixtures("cli_env")
+def test_cli_check_rejects_baseline_for_other_index(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    baseline = tmp_path / "baseline.json"
+    assert main(_args(tmp_path, "--ingest", "--update-baseline", str(baseline))) == 0
+    data = json.loads(baseline.read_text(encoding="utf-8"))
+    data["index"] = "other-profile"
+    baseline.write_text(json.dumps(data), encoding="utf-8")
+    capsys.readouterr()
+
+    assert main(_args(tmp_path, "--check")) == 2
+    err = capsys.readouterr().err
+    assert "baseline index 'other-profile' does not match this run ('fixed-256')" in err
+    assert "--update-baseline" in err
+
+
+@pytest.mark.usefixtures("cli_env")
 def test_cli_check_without_baseline_is_a_setup_error(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
