@@ -63,7 +63,11 @@ def _read_baseline(path: Path, report: Report) -> dict[str, float]:
     if not path.is_file():
         raise BaselineError(f"baseline not found: {path} (create it with --update-baseline)")
     data = json.loads(path.read_text(encoding="utf-8"))
-    for key, actual in (("dataset", report.dataset), ("embedder", report.embedder)):
+    for key, actual in (
+        ("dataset", report.dataset),
+        ("index", report.index_name),
+        ("embedder", report.embedder),
+    ):
         if data.get(key) != actual:
             raise BaselineError(
                 f"baseline {key} {data.get(key)!r} does not match this run ({actual!r}); "
