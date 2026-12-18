@@ -1,3 +1,7 @@
+# Full stack: db -> migrate -> seed -> api. `docker compose up -d --build --wait`.
+x-app-env: &app-env
+  RAG_DATABASE_URL: postgresql+asyncpg://rag:rag@db:5432/rag
+
 services:
   db:
     # Postgres 17 with pgvector and pg_search (ParadeDB). Pinned for reproducible BM25 behaviour.
@@ -7,7 +11,7 @@ services:
       POSTGRES_PASSWORD: rag
       POSTGRES_DB: rag
     ports:
-      - "5432:5432"
+      - "${RAG_DB_PORT:-5432}:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
@@ -16,5 +20,52 @@ services:
       timeout: 3s
       retries: 20
 
+  migrate:
+    # The only service with a build section: seed and api reuse the same image tag.
+    build: .
+    image: rag-eval-lab:local
+    command: ["alembic", "upgrade", "head"]
+    environment: *app-env
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: "no"
+
+  seed:
+    image: rag-eval-lab:local
+    command: ["python", "-m", "rag_eval_lab.seed"]
+    environment: *app-env
+    volumes:
+      - data:/data
+      - model-cache:/cache/fastembed
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    restart: "no"
+
+  api:
+    image: rag-eval-lab:local
+    environment: *app-env
+    ports:
+      - "${RAG_API_PORT:-8000}:8000"
+    volumes:
+      - model-cache:/cache/fastembed
+    depends_on:
+      seed:
+        condition: service_completed_successfully
+    healthcheck:
+      # The slim image has no curl.
+      test:
+        - CMD
+        - python
+        - -c
+        - import urllib.request; urllib.request.urlopen('http://localhost:8000/readyz', timeout=3)
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 30s
+
 volumes:
   pgdata:
+  model-cache:
+  data:

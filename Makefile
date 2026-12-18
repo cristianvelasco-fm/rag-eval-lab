@@ -3,21 +3,27 @@ DATABASE_URL ?= postgresql+asyncpg://rag:rag@localhost:5432/rag
 TEST_DATABASE_URL ?= postgresql+asyncpg://rag:rag@localhost:5432/rag_test
 
 .DEFAULT_GOAL := help
-.PHONY: help up down migrate index eval baseline test-db test test-unit lint
+.PHONY: help up db down demo migrate index eval baseline test-db test test-unit lint
 
 help: ## List the available targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F ':.*## ' '{printf "  %-10s %s\n", $$1, $$2}'
 
-up: ## Start the database and wait until it is healthy
+up: ## Build and start the full stack (db, migrate, seed, api) and wait until it is ready
+	docker compose up -d --build --wait
+
+db: ## Start only the database and wait until it is healthy (needed by index, test-db, test)
 	docker compose up -d --wait db
 
-down: ## Stop the database
+down: ## Stop the stack (volumes are kept)
 	docker compose down
+
+demo: ## Query the running API with the example client
+	$(PYTHON) examples/search_client.py
 
 migrate: ## Apply database migrations
 	RAG_DATABASE_URL=$(DATABASE_URL) $(PYTHON) -m alembic upgrade head
 
-index: migrate ## Download SciFact and build the index
+index: migrate ## Download SciFact and build the full index (requires `make db`)
 	RAG_DATABASE_URL=$(DATABASE_URL) $(PYTHON) -m rag_eval_lab.evaluation --dataset scifact --ingest-only
 
 eval: ## Evaluate all strategies, check the baseline and write docs/results.md
@@ -26,7 +32,7 @@ eval: ## Evaluate all strategies, check the baseline and write docs/results.md
 baseline: ## Re-record evals/baseline.json and docs/results.md
 	RAG_DATABASE_URL=$(DATABASE_URL) $(PYTHON) -m rag_eval_lab.evaluation --dataset scifact --update-baseline --write-results
 
-test-db: ## Create the throwaway test database if missing
+test-db: ## Create the throwaway test database if missing (requires `make db`)
 	docker compose exec -T db psql -U rag -d postgres -tAc "SELECT 1 FROM pg_database WHERE datname = 'rag_test'" | grep -q 1 || docker compose exec -T db createdb -U rag rag_test
 
 test: test-db ## Run the full test suite against the test database
