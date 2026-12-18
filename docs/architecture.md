@@ -9,7 +9,7 @@ results are in [results.md](results.md).
 ```mermaid
 flowchart LR
     subgraph ingest["Ingest"]
-        corpus["Corpus (BEIR SciFact, downloaded)"] --> chunk["Chunking fixed-256, 32 words overlap"]
+        corpus["Corpus (BEIR SciFact, downloaded)"] --> chunk["Chunking per profile: fixed-256, fixed-128 or sentence-128"]
         chunk --> embed["Embeddings bge-small, 384 dim"]
         embed --> store[("Postgres: documents, chunks")]
     end
@@ -44,11 +44,17 @@ dense list. Ingestion is idempotent: a document is keyed by a content hash cover
 title, text, chunking profile and embedder name, so unchanged documents are skipped and
 changed ones are re-chunked and re-embedded.
 
+A chunking profile is a named index. `fixed-256` (256-word windows, 32 words of overlap) is
+the main one; `fixed-128` (128 words, 16 overlap) and `sentence-128` (whole sentences packed
+up to 128 words, no overlap) exist for the chunking ablation
+([ADR-0007](adr/0007-chunking-ablation.md)). `make index` ingests all three, each into its own
+partition of `chunks`, and every profile is chunked and embedded separately.
+
 ## Evaluation loop
 
 ```mermaid
 flowchart LR
-    queries["Queries and qrels (SciFact test)"] --> runner["Runner: search() per strategy"]
+    queries["Queries and qrels (SciFact test)"] --> runner["Runner: search() per strategy, plus hybrid linear per ablation profile"]
     runner --> metrics["Metrics: nDCG@10, MRR@10, Recall@100"]
     metrics --> table["docs/results.md"]
     metrics --> gate{"Compare with evals/baseline.json"}
@@ -77,7 +83,7 @@ download it again.
 | Component | Path | Responsibility |
 |-----------|------|----------------|
 | Dataset loader | `src/rag_eval_lab/datasets/beir.py` | Download with pinned sha256, read corpus, queries and qrels |
-| Chunking | `src/rag_eval_lab/ingest/chunking.py` | Fixed-size word windows, profile `fixed-256` |
+| Chunking | `src/rag_eval_lab/ingest/chunking.py` | Profiles `fixed-256`, `fixed-128` (word windows) and `sentence-128` (packed sentences, regex splitter) |
 | Ingestion | `src/rag_eval_lab/ingest/service.py` | Idempotent, batched, keyed by content hash |
 | Embedders | `src/rag_eval_lab/embed/` | `Embedder` protocol, fastembed backend, hashing backend for tests |
 | Lexical retrieval | `src/rag_eval_lab/retrieve/lexical.py` | BM25 (`pg_search`) and `ts_rank_cd` |
@@ -85,7 +91,7 @@ download it again.
 | Fusion | `src/rag_eval_lab/retrieve/fusion.py` | Max aggregation, RRF, linear fusion |
 | Search | `src/rag_eval_lab/retrieve/search.py` | One entry point over all strategies |
 | API | `src/rag_eval_lab/api/` | `POST /documents`, `POST /search`, `GET /healthz`, `GET /readyz` |
-| Evaluation | `src/rag_eval_lab/evaluation/` | Metrics, runner, report, baseline gate |
+| Evaluation | `src/rag_eval_lab/evaluation/` | Metrics, runner, report, baseline gate, chunking ablation |
 | Seed | `src/rag_eval_lab/seed.py` | Demo corpus for the compose stack |
 | Migrations | `migrations/versions/0001_initial.py` | Schema and indexes |
 
