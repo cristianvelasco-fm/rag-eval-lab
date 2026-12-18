@@ -118,7 +118,7 @@ make test-unit          # tests that need no database
 make test               # full suite against a separate rag_test database (needs make db)
 ```
 
-`make test` creates a throwaway `rag_test` database next to `rag` so tests never touch the evaluation index. CI runs lint, mypy, unit tests on Python 3.11 and 3.12 (with coverage reported, not gated), integration tests against ParadeDB, the evaluation gate on the full SciFact index, and a Docker stack smoke test. Run `make help` for all targets. Changes are in [CHANGELOG.md](CHANGELOG.md); vulnerability reporting is in [SECURITY.md](SECURITY.md).
+`make test` creates a throwaway `rag_test` database next to `rag` so tests never touch the evaluation index. CI runs lint, mypy, unit tests on Python 3.11 and 3.12 (with coverage reported, not gated), integration tests against ParadeDB, the evaluation gate on the full SciFact index, and a Docker stack smoke test. Run `make help` for all targets. See [CONTRIBUTING.md](CONTRIBUTING.md) for the workflow. Changes are in [CHANGELOG.md](CHANGELOG.md); vulnerability reporting is in [SECURITY.md](SECURITY.md).
 
 ## Known limitations
 
