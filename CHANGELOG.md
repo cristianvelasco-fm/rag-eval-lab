@@ -7,6 +7,15 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- Chunking profiles `fixed-128` (128-word windows, 16 words of overlap) and `sentence-128`
+  (whole sentences packed up to 128 words, regex splitter, no overlap), and a chunking
+  ablation: hybrid linear on every profile, reported in `docs/results.md`, recorded in
+  `evals/baseline.json` and gated by `make eval`
+  ([ADR-0007](docs/adr/0007-chunking-ablation.md)).
+- `--no-ablation` flag of the evaluation CLI to skip the ablation for fast local runs.
+
 ### Fixed
 
 - BM25 statistics are computed per chunking profile instead of over every profile: `chunks`
