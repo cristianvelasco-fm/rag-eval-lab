@@ -1,6 +1,7 @@
-"""Query a running rag-eval-lab API with two SciFact-style questions.
+"""Query a running rag-eval-lab API with SciFact-style questions.
 
 Standard library only: ``python examples/search_client.py --base-url http://localhost:8000``.
+Pass ``--query`` (repeatable) to use your own questions instead of the defaults.
 Exits non-zero if a call fails or a query returns no results.
 """
 
@@ -45,10 +46,17 @@ def search(base_url: str, query: str, strategy: str, k: int = 3) -> list[dict[st
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Query a running rag-eval-lab API.")
     parser.add_argument("--base-url", default="http://localhost:8000")
+    parser.add_argument(
+        "--query",
+        action="append",
+        dest="queries",
+        metavar="TEXT",
+        help="question to search for; repeatable (default: two SciFact-style questions)",
+    )
     parser.add_argument("-k", type=int, default=3, help="results per query (default: 3)")
     args = parser.parse_args(argv)
 
-    for query in QUERIES:
+    for query in args.queries or QUERIES:
         print(f"\nquery: {query}")
         for strategy in STRATEGIES:
             try:

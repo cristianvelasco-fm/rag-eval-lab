@@ -28,6 +28,20 @@ def test_prints_hits_and_exits_zero(
     assert "42" in out and "line one line two" in out
 
 
+def test_custom_queries_replace_defaults(
+    client: ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen: list[str] = []
+
+    def fake_search(base_url: str, query: str, strategy: str, k: int) -> list[dict[str, Any]]:
+        seen.append(query)
+        return [{"doc_id": "1", "score": 1.0, "snippet": "s"}]
+
+    monkeypatch.setattr(client, "search", fake_search)
+    assert client.main(["--query", "first", "--query", "second"]) == 0
+    assert set(seen) == {"first", "second"}
+
+
 def test_empty_results_exit_non_zero(
     client: ModuleType, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:

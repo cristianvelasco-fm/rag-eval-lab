@@ -1,0 +1,47 @@
+name: Bug report
+description: Report something that behaves incorrectly
+labels: ["bug"]
+body:
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: Describe the problem and what you expected instead.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      placeholder: "0.1.0"
+    validations:
+      required: true
+  - type: input
+    id: strategy
+    attributes:
+      label: Strategy and index
+      description: Retrieval strategy and index name involved, if any.
+      placeholder: "hybrid_rrf, fixed-256"
+  - type: textarea
+    id: query
+    attributes:
+      label: Query
+      description: The query or request body that triggers the problem. Use synthetic data only.
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Steps to reproduce
+      description: A minimal script or test is ideal.
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: Output of `docker compose version` and your Python version.
+      render: text
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs or traceback
+      render: text
