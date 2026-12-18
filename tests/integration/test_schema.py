@@ -30,6 +30,17 @@ async def test_extensions_and_tables_exist(db_session: AsyncSession) -> None:
     assert await _indexes(db_session) >= INDEXES
 
 
+async def test_chunks_is_partitioned_by_index_name(db_session: AsyncSession) -> None:
+    row = await db_session.execute(
+        text(
+            "SELECT c.relkind::text, pg_get_partkeydef(c.oid) FROM pg_class c "
+            "WHERE c.relname = 'chunks' AND c.relkind IN ('r', 'p')"
+        )
+    )
+    relkind, partition_key = row.one()
+    assert (relkind, partition_key) == ("p", "LIST (index_name)")
+
+
 async def test_downgrade_upgrade_roundtrip(db_session: AsyncSession, alembic_cfg: Config) -> None:
     await db_session.rollback()
     # env.py starts its own event loop, so run Alembic in a worker thread.
@@ -41,3 +52,73 @@ async def test_downgrade_upgrade_roundtrip(db_session: AsyncSession, alembic_cfg
 
     await asyncio.to_thread(command.upgrade, alembic_cfg, "head")
     assert await _indexes(db_session) >= INDEXES
+
+
+def _vector(value: float) -> str:
+    return "[" + ",".join([str(value)] * 384) + "]"
+
+
+async def test_migration_preserves_chunks_in_both_directions(
+    db_session: AsyncSession, alembic_cfg: Config
+) -> None:
+    async def stored() -> list[tuple[str, int, str]]:
+        rows = await db_session.execute(text("SELECT index_name, id, text FROM chunks ORDER BY id"))
+        return [(index_name, chunk_id, body) for index_name, chunk_id, body in rows]
+
+    expected = [("fixed-256", 7, "hello world"), ("other-profile", 42, "foo bar")]
+    await db_session.rollback()
+    await asyncio.to_thread(command.downgrade, alembic_cfg, "0001")
+    try:
+        await db_session.execute(
+            text(
+                "INSERT INTO documents (index_name, doc_id, content_hash) "
+                "VALUES ('fixed-256', 'd1', 'h'), ('other-profile', 'd2', 'h')"
+            )
+        )
+        for index_name, chunk_id, body in expected:
+            await db_session.execute(
+                text(
+                    "INSERT INTO chunks (id, index_name, doc_id, ordinal, text, embedding) "
+                    "VALUES (:id, :index_name, :doc_id, 0, :text, CAST(:embedding AS vector))"
+                ),
+                {
+                    "id": chunk_id,
+                    "index_name": index_name,
+                    "doc_id": "d1" if chunk_id == 7 else "d2",
+                    "text": body,
+                    "embedding": _vector(0.5),
+                },
+            )
+        await db_session.commit()
+
+        await asyncio.to_thread(command.upgrade, alembic_cfg, "0002")
+        assert await stored() == expected
+        partitions = await db_session.execute(
+            text(
+                "SELECT c.relname FROM pg_inherits i JOIN pg_class c ON c.oid = i.inhrelid "
+                "WHERE i.inhparent = 'chunks'::regclass"
+            )
+        )
+        assert {name for (name,) in partitions} == {"chunks_fixed_256", "chunks_other_profile"}
+        embedding = await db_session.execute(
+            text("SELECT embedding::text FROM chunks WHERE id = 7")
+        )
+        assert embedding.scalar_one() == _vector(0.5)
+        # The id sequence continues after the highest copied id.
+        new_id = await db_session.execute(
+            text(
+                "INSERT INTO chunks (index_name, doc_id, ordinal, text, embedding) "
+                "VALUES ('fixed-256', 'd1', 1, 'next', CAST(:embedding AS vector)) RETURNING id"
+            ),
+            {"embedding": _vector(0.5)},
+        )
+        assert new_id.scalar_one() == 43
+        await db_session.commit()
+
+        await db_session.rollback()
+        await asyncio.to_thread(command.downgrade, alembic_cfg, "0001")
+        assert await stored() == [*expected, ("fixed-256", 43, "next")]
+        assert await _indexes(db_session) >= INDEXES
+    finally:
+        await db_session.rollback()
+        await asyncio.to_thread(command.upgrade, alembic_cfg, "head")
