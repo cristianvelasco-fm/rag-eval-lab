@@ -115,3 +115,40 @@ def test_dataset_without_marker_is_downloaded_again(
 def test_unknown_dataset_raises(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="unknown dataset"):
         download_dataset("nope", tmp_path)
+
+
+def test_fetch_streams_and_hashes_local_file(tmp_path: Path) -> None:
+    payload = b"synthetic payload " * 1000
+    source = tmp_path / "source.bin"
+    source.write_bytes(payload)
+    dest = tmp_path / "copy.bin"
+    digest = beir._fetch(source.as_uri(), dest)
+    assert dest.read_bytes() == payload
+    assert digest == hashlib.sha256(payload).hexdigest()
+
+
+def test_loader_skips_blank_lines(tmp_path: Path) -> None:
+    (tmp_path / "qrels").mkdir()
+    (tmp_path / "corpus.jsonl").write_text(
+        '\n{"_id": "a", "title": "t", "text": "hello"}\n   \n', encoding="utf-8"
+    )
+    (tmp_path / "queries.jsonl").write_text('\n{"_id": "q", "text": "hi"}\n\n', encoding="utf-8")
+    (tmp_path / "qrels" / "test.tsv").write_text("query-id\tcorpus-id\tscore\n\nq\ta\t1\n\n")
+    ds = load_beir(tmp_path)
+    assert [d.id for d in ds.corpus] == ["a"]
+    assert ds.queries == {"q": "hi"}
+    assert ds.qrels == {"q": {"a": 1}}
+
+
+def test_archive_without_dataset_directory_raises_and_cleans_up(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        zf.writestr("other/corpus.jsonl", "")
+    payload = buf.getvalue()
+    _patch_fetch(monkeypatch, payload)
+    _register(monkeypatch, payload)
+    with pytest.raises(ValueError, match="does not contain a 'mini/' directory"):
+        download_dataset("mini", tmp_path)
+    assert list(tmp_path.iterdir()) == []

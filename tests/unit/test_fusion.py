@@ -48,3 +48,7 @@ def test_linear_missing_doc_counts_zero() -> None:
     assert scores["b"] == pytest.approx(0.0)
     assert scores["c"] == pytest.approx(0.5)
     assert [h.doc_id for h in linear(lexical, dense)] == ["a", "c", "b"]
+
+
+def test_linear_both_empty_returns_empty() -> None:
+    assert linear([], []) == []
