@@ -18,7 +18,16 @@ from rag_eval_lab.datasets.beir import (
 from rag_eval_lab.db.session import make_engine, session_factory
 from rag_eval_lab.embed import make_embedder
 from rag_eval_lab.evaluation.report import TOLERANCE, baseline_from_report, render_markdown
-from rag_eval_lab.evaluation.runner import IndexIncompleteError, Report, check_regression, evaluate
+from rag_eval_lab.evaluation.runner import (
+    ABLATION_INDEXES,
+    ABLATION_STRATEGY,
+    ROWS,
+    IndexIncompleteError,
+    Report,
+    check_ablation_regression,
+    check_regression,
+    evaluate,
+)
 from rag_eval_lab.ingest import UnknownIndexError, ingest
 from rag_eval_lab.settings import get_settings
 
@@ -37,6 +46,11 @@ def _build_parser() -> argparse.ArgumentParser:
     source.add_argument("--dataset", choices=sorted(DATASETS), help="BEIR dataset to download")
     source.add_argument("--dataset-path", type=Path, help="local BEIR directory")
     parser.add_argument("--index", default="fixed-256", help="index (chunking profile) name")
+    parser.add_argument(
+        "--no-ablation",
+        action="store_true",
+        help="skip the chunking ablation (ingest and eval); incompatible with the writing flags",
+    )
     parser.add_argument("--ingest", action="store_true", help="ingest the corpus first")
     parser.add_argument("--ingest-only", action="store_true", help="ingest and exit")
     parser.add_argument(
@@ -59,7 +73,23 @@ def _load_dataset(args: argparse.Namespace) -> tuple[str, BeirDataset]:
     return name, load_beir(download_dataset(name, get_settings().data_dir))
 
 
-def _read_baseline(path: Path, report: Report) -> dict[str, float]:
+def _ablation_indexes(args: argparse.Namespace) -> list[str]:
+    """Ablation indexes to ingest and evaluate: none with `--no-ablation`, never the main one."""
+    if args.no_ablation:
+        return []
+    return [name for name in ABLATION_INDEXES if name != args.index]
+
+
+def _save_report(report: Report, reports_dir: Path, name: str) -> None:
+    stamp = report.timestamp.replace(":", "-")
+    reports_dir.mkdir(parents=True, exist_ok=True)
+    (reports_dir / f"{stamp}-{name}.json").write_text(
+        json.dumps(report.to_dict(), indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
+    )
+
+
+def _read_baseline(path: Path, report: Report) -> tuple[dict[str, float], dict[str, float]]:
+    """Return the baseline nDCG@10 per strategy and per ablation index."""
     if not path.is_file():
         raise BaselineError(f"baseline not found: {path} (create it with --update-baseline)")
     data = json.loads(path.read_text(encoding="utf-8"))
@@ -73,34 +103,47 @@ def _read_baseline(path: Path, report: Report) -> dict[str, float]:
                 f"baseline {key} {data.get(key)!r} does not match this run ({actual!r}); "
                 "regenerate it with --update-baseline"
             )
-    return {str(k): float(v) for k, v in data["rows"].items()}
+    rows = {str(k): float(v) for k, v in data["rows"].items()}
+    ablation = {str(k): float(v) for k, v in data.get("ablation", {}).items()}
+    return rows, ablation
 
 
 async def _run(args: argparse.Namespace) -> int:
     dataset_name, dataset = _load_dataset(args)
     settings = get_settings()
     embedder = make_embedder(settings)
+    ablation_indexes = _ablation_indexes(args)
     engine = make_engine(settings.database_url)
     try:
         async with session_factory(engine)() as session:
             if args.ingest or args.ingest_only:
-                result = await ingest(session, args.index, dataset.corpus, embedder)
-                print(
-                    f"ingested={result.ingested} skipped={result.skipped} "
-                    f"replaced={result.replaced}"
-                )
+                for index_name in [args.index, *ablation_indexes]:
+                    result = await ingest(session, index_name, dataset.corpus, embedder)
+                    print(
+                        f"{index_name}: ingested={result.ingested} skipped={result.skipped} "
+                        f"replaced={result.replaced}"
+                    )
                 if args.ingest_only:
                     return 0
             report = await evaluate(session, dataset, args.index, embedder, dataset_name)
+            ablation = [
+                await evaluate(
+                    session,
+                    dataset,
+                    index_name,
+                    embedder,
+                    dataset_name,
+                    strategies=[row for row in ROWS if row[1] == ABLATION_STRATEGY],
+                )
+                for index_name in ablation_indexes
+            ]
     finally:
         await engine.dispose()
 
-    stamp = report.timestamp.replace(":", "-")
-    args.reports_dir.mkdir(parents=True, exist_ok=True)
-    (args.reports_dir / f"{stamp}-{dataset_name}.json").write_text(
-        json.dumps(report.to_dict(), indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
-    )
-    markdown = render_markdown(report)
+    _save_report(report, args.reports_dir, dataset_name)
+    for extra in ablation:
+        _save_report(extra, args.reports_dir, f"{dataset_name}-{extra.index_name}")
+    markdown = render_markdown(report, ablation)
     print(markdown)
     if args.write_results is not None:
         args.write_results.parent.mkdir(parents=True, exist_ok=True)
@@ -108,12 +151,13 @@ async def _run(args: argparse.Namespace) -> int:
     if args.update_baseline is not None:
         args.update_baseline.parent.mkdir(parents=True, exist_ok=True)
         args.update_baseline.write_text(
-            json.dumps(baseline_from_report(report), indent=2, ensure_ascii=False) + "\n",
+            json.dumps(baseline_from_report(report, ablation), indent=2, ensure_ascii=False) + "\n",
             encoding="utf-8",
         )
     if args.check:
-        baseline = _read_baseline(args.baseline, report)
+        baseline, ablation_baseline = _read_baseline(args.baseline, report)
         problems = check_regression(report, baseline, TOLERANCE)
+        problems += check_ablation_regression(ablation, ablation_baseline, TOLERANCE)
         for message in problems:
             print(f"regression: {message}", file=sys.stderr)
         return 1 if problems else 0
@@ -132,6 +176,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = _build_parser().parse_args(argv)
     if args.update_baseline is not None and args.check:
         print("error: --update-baseline and --check cannot be combined", file=sys.stderr)
+        return 2
+    if args.no_ablation and (args.update_baseline is not None or args.write_results is not None):
+        print(
+            "error: --no-ablation cannot be combined with --update-baseline or --write-results",
+            file=sys.stderr,
+        )
         return 2
     try:
         return asyncio.run(_run(args))

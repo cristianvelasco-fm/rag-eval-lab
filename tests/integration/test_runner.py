@@ -13,7 +13,13 @@ from rag_eval_lab.datasets.beir import BeirDataset, load_beir
 from rag_eval_lab.db.session import make_engine
 from rag_eval_lab.embed import HashEmbedder
 from rag_eval_lab.evaluation.__main__ import main
-from rag_eval_lab.evaluation.runner import ROWS, IndexIncompleteError, evaluate
+from rag_eval_lab.evaluation.runner import (
+    ABLATION_INDEXES,
+    ABLATION_STRATEGY,
+    ROWS,
+    IndexIncompleteError,
+    evaluate,
+)
 from rag_eval_lab.ingest import ingest
 from rag_eval_lab.settings import get_settings
 
@@ -49,6 +55,28 @@ async def test_evaluate_mini_dataset_produces_all_rows(
     assert report.pg_search_version
     assert report.embedder == embedder.name
     assert report.timestamp.endswith("Z")
+
+
+async def test_evaluate_can_score_a_subset_of_strategies(
+    indexed: AsyncSession, dataset: BeirDataset
+) -> None:
+    subset = [row for row in ROWS if row[1] == ABLATION_STRATEGY]
+    report = await evaluate(indexed, dataset, INDEX, HashEmbedder(), strategies=subset)
+    full = await evaluate(indexed, dataset, INDEX, HashEmbedder())
+    assert [r.strategy for r in report.rows] == [ABLATION_STRATEGY]
+    assert report.rows[0] in full.rows
+
+
+@pytest.mark.parametrize("index_name", ABLATION_INDEXES)
+async def test_evaluate_ablation_index_on_mini_dataset(
+    db_session: AsyncSession, dataset: BeirDataset, index_name: str
+) -> None:
+    await ingest(db_session, index_name, dataset.corpus, HashEmbedder())
+    subset = [row for row in ROWS if row[1] == ABLATION_STRATEGY]
+    report = await evaluate(db_session, dataset, index_name, HashEmbedder(), strategies=subset)
+    assert report.index_name == index_name
+    assert len(report.rows) == 1
+    assert 0.0 <= report.rows[0].ndcg_at_10 <= 1.0
 
 
 async def test_evaluate_is_deterministic(indexed: AsyncSession, dataset: BeirDataset) -> None:
@@ -111,10 +139,22 @@ def test_cli_update_baseline_then_check_passes(
     assert "ingested=" in out
     assert "| Strategy | nDCG@10 | MRR@10 | Recall@100 |" in out
     assert results.read_text(encoding="utf-8").startswith("<!--")
-    assert set(json.loads(baseline.read_text(encoding="utf-8"))["rows"]) == {s for _, s in ROWS}
+    for name in ABLATION_INDEXES:
+        assert f"{name}: ingested=" in out
+    assert "## Chunking ablation" in out
+    assert "## Chunking ablation" in results.read_text(encoding="utf-8")
+    data = json.loads(baseline.read_text(encoding="utf-8"))
+    assert set(data["rows"]) == {s for _, s in ROWS}
+    assert set(data["ablation"]) == set(ABLATION_INDEXES)
     reports = list((tmp_path / "reports").glob("*-mini_beir.json"))
     assert len(reports) == 1
     assert ":" not in reports[0].name
+    for name in ABLATION_INDEXES:
+        extra = list((tmp_path / "reports").glob(f"*-mini_beir-{name}.json"))
+        assert len(extra) == 1
+        assert [r["strategy"] for r in json.loads(extra[0].read_text("utf-8"))["rows"]] == [
+            ABLATION_STRATEGY
+        ]
 
     assert main(_args(tmp_path, "--check")) == 0
 
@@ -130,6 +170,66 @@ def test_cli_check_fails_on_regression(tmp_path: Path, capsys: pytest.CaptureFix
 
     assert main(_args(tmp_path, "--check")) == 1
     assert "bm25: nDCG@10" in capsys.readouterr().err
+
+
+@pytest.mark.usefixtures("cli_env")
+def test_cli_check_fails_on_ablation_regression(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    baseline = tmp_path / "baseline.json"
+    assert main(_args(tmp_path, "--ingest", "--update-baseline", str(baseline))) == 0
+    data = json.loads(baseline.read_text(encoding="utf-8"))
+    data["ablation"]["sentence-128"] = 1.5
+    baseline.write_text(json.dumps(data), encoding="utf-8")
+    capsys.readouterr()
+
+    assert main(_args(tmp_path, "--check")) == 1
+    assert "ablation sentence-128: " in capsys.readouterr().err
+    # The main rows alone still pass.
+    assert main(_args(tmp_path, "--check", "--no-ablation")) == 0
+
+
+@pytest.mark.usefixtures("cli_env")
+def test_cli_check_fails_on_missing_ablation_baseline_entry(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    baseline = tmp_path / "baseline.json"
+    assert main(_args(tmp_path, "--ingest", "--update-baseline", str(baseline))) == 0
+    data = json.loads(baseline.read_text(encoding="utf-8"))
+    del data["ablation"]["fixed-128"]
+    baseline.write_text(json.dumps(data), encoding="utf-8")
+    capsys.readouterr()
+
+    assert main(_args(tmp_path, "--check")) == 1
+    assert "ablation fixed-128: missing from baseline" in capsys.readouterr().err
+
+
+@pytest.mark.usefixtures("cli_env")
+def test_cli_no_ablation_skips_ingest_and_eval(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert main(_args(tmp_path, "--ingest", "--no-ablation")) == 0
+    out = capsys.readouterr().out
+    assert f"{INDEX}: ingested=" in out
+    assert "fixed-128" not in out
+    assert "Chunking ablation" not in out
+    assert len(list((tmp_path / "reports").glob("*.json"))) == 1
+
+    # The ablation indexes were never ingested, so a full run points to `make index`.
+    assert main(_args(tmp_path)) == 2
+    err = capsys.readouterr().err
+    assert "index 'fixed-128'" in err
+    assert "make index" in err
+
+
+@pytest.mark.usefixtures("cli_env")
+def test_cli_no_ablation_conflicts_with_writing_flags(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    for flag in ("--update-baseline", "--write-results"):
+        assert main(_args(tmp_path, "--no-ablation", flag, str(tmp_path / "out"))) == 2
+        assert "--no-ablation cannot be combined" in capsys.readouterr().err
+    assert not (tmp_path / "out").exists()
 
 
 @pytest.mark.usefixtures("cli_env")
