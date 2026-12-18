@@ -1,0 +1,13 @@
+# Architecture Decision Records
+
+Decisions are recorded in the style of Michael Nygard: Status, Context, Decision, Alternatives considered, Consequences.
+
+| ADR | Title | Status |
+|-----|-------|--------|
+| [0001](0001-own-pipeline-on-postgres.md) | Own retrieval pipeline on Postgres | Accepted |
+| [0002](0002-scifact-download-only.md) | SciFact as the benchmark, download only | Accepted |
+| [0003](0003-bm25-with-pg-search.md) | BM25 with pg_search, ts_rank as a baseline | Accepted |
+| [0004](0004-max-aggregation-and-fusion.md) | Max aggregation of chunks and two fusion strategies | Accepted |
+| [0005](0005-per-row-ci-gate.md) | Per-row regression gate in CI | Accepted |
+
+See also [architecture.md](../architecture.md) and the measured [results](../results.md).

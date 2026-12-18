@@ -1,0 +1,125 @@
+# Architecture
+
+rag-eval-lab is a retrieval pipeline on PostgreSQL that is measured by the same code that
+serves it. Decisions and their trade-offs are in [docs/adr](adr/README.md); measured
+results are in [results.md](results.md).
+
+## Ingest and query
+
+```mermaid
+flowchart LR
+    subgraph ingest["Ingest"]
+        corpus["Corpus (BEIR SciFact, downloaded)"] --> chunk["Chunking fixed-256, 32 words overlap"]
+        chunk --> embed["Embeddings bge-small, 384 dim"]
+        embed --> store[("Postgres: documents, chunks")]
+    end
+
+    subgraph indexes["Indexes on chunks"]
+        hnsw["HNSW cosine"]
+        gin["GIN tsvector"]
+        bm25["BM25 pg_search"]
+    end
+    store --- hnsw
+    store --- gin
+    store --- bm25
+
+    subgraph query["Query"]
+        q["Query"] --> lex_bm25["bm25"]
+        q --> lex_ts["ts_rank"]
+        q --> dense["dense"]
+        lex_bm25 --> agg["Max aggregation: top 100 chunks to documents"]
+        lex_ts --> agg
+        dense --> agg
+        agg --> fusion["Fusion: RRF k=60 or linear alpha=0.5"]
+        fusion --> results["Top k documents with snippet"]
+    end
+    hnsw --> dense
+    gin --> lex_ts
+    bm25 --> lex_bm25
+```
+
+A request names one strategy: `bm25`, `ts_rank`, `dense`, `hybrid_rrf` or
+`hybrid_linear`. Single-retriever strategies skip fusion; the hybrids fuse BM25 with the
+dense list. Ingestion is idempotent: a document is keyed by a content hash covering its
+title, text, chunking profile and embedder name, so unchanged documents are skipped and
+changed ones are re-chunked and re-embedded.
+
+## Evaluation loop
+
+```mermaid
+flowchart LR
+    queries["Queries and qrels (SciFact test)"] --> runner["Runner: search() per strategy"]
+    runner --> metrics["Metrics: nDCG@10, MRR@10, Recall@100"]
+    metrics --> table["docs/results.md"]
+    metrics --> gate{"Compare with evals/baseline.json"}
+    gate -->|"every row within 0.01"| pass["CI passes"]
+    gate -->|"a row regressed"| fail["CI fails"]
+```
+
+The runner calls the same `search()` function as the API, against the same tables.
+
+## Compose stack
+
+```mermaid
+flowchart LR
+    db["db: paradedb 0.28.2, pg17"] --> migrate["migrate: alembic upgrade head"]
+    migrate --> seed["seed: first 500 SciFact documents"]
+    seed --> api["api: FastAPI on port 8000"]
+```
+
+Each step waits for the previous one (`service_healthy`, then `service_completed_successfully`).
+The `migrate`, `seed` and `api` services share one image; only `migrate` has a build
+section. The embedding model is cached in a named volume, so the second start does not
+download it again.
+
+## Components
+
+| Component | Path | Responsibility |
+|-----------|------|----------------|
+| Dataset loader | `src/rag_eval_lab/datasets/beir.py` | Download with pinned sha256, read corpus, queries and qrels |
+| Chunking | `src/rag_eval_lab/ingest/chunking.py` | Fixed-size word windows, profile `fixed-256` |
+| Ingestion | `src/rag_eval_lab/ingest/service.py` | Idempotent, batched, keyed by content hash |
+| Embedders | `src/rag_eval_lab/embed/` | `Embedder` protocol, fastembed backend, hashing backend for tests |
+| Lexical retrieval | `src/rag_eval_lab/retrieve/lexical.py` | BM25 (`pg_search`) and `ts_rank_cd` |
+| Dense retrieval | `src/rag_eval_lab/retrieve/dense.py` | pgvector HNSW, cosine |
+| Fusion | `src/rag_eval_lab/retrieve/fusion.py` | Max aggregation, RRF, linear fusion |
+| Search | `src/rag_eval_lab/retrieve/search.py` | One entry point over all strategies |
+| API | `src/rag_eval_lab/api/` | `POST /documents`, `POST /search`, `GET /healthz`, `GET /readyz` |
+| Evaluation | `src/rag_eval_lab/evaluation/` | Metrics, runner, report, baseline gate |
+| Seed | `src/rag_eval_lab/seed.py` | Demo corpus for the compose stack |
+| Migrations | `migrations/versions/0001_initial.py` | Schema and indexes |
+
+## Data model
+
+Defined in `migrations/versions/0001_initial.py`. Extensions: `vector` and `pg_search`.
+
+`documents`
+
+| Column | Type | Notes |
+|--------|------|-------|
+| `index_name` | text | Chunking profile name; part of the primary key |
+| `doc_id` | text | Part of the primary key |
+| `title` | text | Defaults to empty |
+| `content_hash` | text | SHA-256 used for idempotent ingestion |
+
+`chunks`
+
+| Column | Type | Notes |
+|--------|------|-------|
+| `id` | bigserial | Primary key |
+| `index_name`, `doc_id` | text | Foreign key to `documents`, `ON DELETE CASCADE` |
+| `ordinal` | integer | Unique with `(index_name, doc_id)` |
+| `text` | text | Chunk text |
+| `embedding` | vector(384) | bge-small output |
+| `tsv` | tsvector | Generated: `to_tsvector('english', text)` |
+
+Indexes on `chunks`:
+
+| Index | Type | Used by |
+|-------|------|---------|
+| `chunks_embedding_hnsw_idx` | HNSW, `vector_cosine_ops`, `m = 16`, `ef_construction = 64` | `dense` |
+| `chunks_tsv_gin_idx` | GIN on `tsv` | `ts_rank` |
+| `chunks_text_bm25_idx` | `pg_search` BM25 on `text` (English stemmer and stopwords), with `index_name` as a literal field | `bm25` |
+
+The BM25 index covers all `index_name` values, so its document statistics are shared
+across profiles; see [ADR-0003](adr/0003-bm25-with-pg-search.md).
