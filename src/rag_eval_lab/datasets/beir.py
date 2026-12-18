@@ -3,7 +3,10 @@
 import hashlib
 import json
 import shutil
+import sys
 import tempfile
+import time
+import urllib.error
 import urllib.request
 import zipfile
 from dataclasses import dataclass
@@ -99,6 +102,41 @@ def _fetch(url: str, dest_file: Path, timeout: float = 60.0) -> str:
     return digest.hexdigest()
 
 
+def _is_transient(exc: Exception) -> bool:
+    """Whether a download error is worth retrying.
+
+    Connection-level failures, timeouts, HTTP 429 and HTTP 5xx are transient; any other
+    HTTP status (e.g. 404) is not.
+    """
+    if isinstance(exc, urllib.error.HTTPError):
+        return exc.code == 429 or exc.code >= 500
+    return isinstance(exc, urllib.error.URLError | TimeoutError | ConnectionError)
+
+
+def _fetch_with_retries(url: str, dest_file: Path, attempts: int, backoff_s: float) -> str:
+    """Call `_fetch`, retrying transient network errors with exponential backoff.
+
+    Waits `backoff_s`, then twice that, and so on between attempts. A partial file left by a
+    failed attempt is removed before retrying. The last error is re-raised once `attempts`
+    are exhausted; non-transient errors are raised immediately.
+    """
+    for attempt in range(1, attempts + 1):
+        try:
+            return _fetch(url, dest_file)
+        except (urllib.error.URLError, TimeoutError, ConnectionError) as exc:
+            dest_file.unlink(missing_ok=True)
+            if attempt == attempts or not _is_transient(exc):
+                raise
+            delay = backoff_s * 2 ** (attempt - 1)
+            reason = exc.reason if isinstance(exc, urllib.error.URLError) else exc
+            print(
+                f"download failed (attempt {attempt}/{attempts}): {reason}; retrying in {delay:g}s",
+                file=sys.stderr,
+            )
+            time.sleep(delay)
+    raise AssertionError("unreachable: attempts must be >= 1")  # pragma: no cover
+
+
 def _is_valid(target: Path, spec: DatasetSpec) -> bool:
     """A dataset is valid when its files exist and its marker holds the spec's sha256.
 
@@ -110,12 +148,18 @@ def _is_valid(target: Path, spec: DatasetSpec) -> bool:
     return all((target / name).is_file() for name in _REQUIRED_FILES)
 
 
-def download_dataset(name: str, dest: Path) -> Path:
+def download_dataset(name: str, dest: Path, *, attempts: int = 3, backoff_s: float = 2.0) -> Path:
     """Download dataset `name` into `dest/<name>` and return that directory.
 
     The archive goes to a temporary file, its sha256 is verified, and only then it is
     extracted. On any failure nothing is left behind. An existing valid dataset is reused.
+
+    Transient network errors (connection failures, timeouts, HTTP 429 and 5xx) are retried
+    up to `attempts` times in total, waiting `backoff_s` seconds and doubling each time. Other
+    errors, including a checksum mismatch, fail immediately; the last error is re-raised.
     """
+    if attempts < 1:
+        raise ValueError("attempts must be >= 1")
     try:
         spec = DATASETS[name]
     except KeyError:
@@ -129,7 +173,7 @@ def download_dataset(name: str, dest: Path) -> Path:
     staging = Path(tempfile.mkdtemp(prefix=f".{name}-", dir=dest))
     try:
         archive = staging / f"{name}.zip"
-        actual = _fetch(spec.url, archive)
+        actual = _fetch_with_retries(spec.url, archive, attempts, backoff_s)
         if actual != spec.sha256:
             raise ChecksumError(f"sha256 mismatch for {name}: expected {spec.sha256}, got {actual}")
         extracted = staging / "extracted"

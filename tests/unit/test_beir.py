@@ -1,5 +1,7 @@
 import hashlib
 import io
+import time
+import urllib.error
 import zipfile
 from pathlib import Path
 
@@ -152,3 +154,106 @@ def test_archive_without_dataset_directory_raises_and_cleans_up(
     with pytest.raises(ValueError, match="does not contain a 'mini/' directory"):
         download_dataset("mini", tmp_path)
     assert list(tmp_path.iterdir()) == []
+
+
+def _http_error(code: int) -> urllib.error.HTTPError:
+    return urllib.error.HTTPError("http://x/mini.zip", code, "error", None, None)  # type: ignore[arg-type]
+
+
+def _fail_then_succeed(
+    monkeypatch: pytest.MonkeyPatch, errors: list[Exception], payload: bytes
+) -> list[str]:
+    """Fake `_fetch` that raises `errors` in order (leaving a partial file), then succeeds."""
+    calls: list[str] = []
+
+    def fake_fetch(url: str, dest_file: Path) -> str:
+        calls.append(url)
+        if len(calls) <= len(errors):
+            dest_file.write_bytes(b"partial")
+            raise errors[len(calls) - 1]
+        dest_file.write_bytes(payload)
+        return hashlib.sha256(payload).hexdigest()
+
+    monkeypatch.setattr(beir, "_fetch", fake_fetch)
+    return calls
+
+
+def test_download_retries_transient_error_then_succeeds(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    payload = _build_zip("mini")
+    _register(monkeypatch, payload)
+    errors: list[Exception] = [
+        urllib.error.URLError(ConnectionRefusedError(111, "Connection refused")),
+        TimeoutError("timed out"),
+    ]
+    calls = _fail_then_succeed(monkeypatch, errors, payload)
+    path = download_dataset("mini", tmp_path, backoff_s=0)
+    assert len(calls) == 3
+    assert len(load_beir(path).corpus) == 6
+    assert [p.name for p in tmp_path.iterdir()] == ["mini"]
+    lines = capsys.readouterr().err.splitlines()
+    assert len(lines) == 2
+    assert lines[0].startswith("download failed (attempt 1/3): ")
+    assert "Connection refused" in lines[0]
+    assert lines[0].endswith("; retrying in 0s")
+
+
+@pytest.mark.parametrize("code", [429, 500, 503])
+def test_download_retries_http_429_and_5xx(
+    code: int, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    payload = _build_zip("mini")
+    _register(monkeypatch, payload)
+    calls = _fail_then_succeed(monkeypatch, [_http_error(code)], payload)
+    download_dataset("mini", tmp_path, backoff_s=0)
+    assert len(calls) == 2
+
+
+def test_download_backoff_doubles(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    payload = _build_zip("mini")
+    _register(monkeypatch, payload)
+    errors: list[Exception] = [ConnectionResetError("reset"), ConnectionResetError("reset")]
+    _fail_then_succeed(monkeypatch, errors, payload)
+    sleeps: list[float] = []
+    monkeypatch.setattr(time, "sleep", sleeps.append)
+    download_dataset("mini", tmp_path, backoff_s=2.0)
+    assert sleeps == [2.0, 4.0]
+
+
+def test_download_gives_up_after_attempts(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    payload = _build_zip("mini")
+    _register(monkeypatch, payload)
+    errors: list[Exception] = [urllib.error.URLError("refused") for _ in range(5)]
+    calls = _fail_then_succeed(monkeypatch, errors, payload)
+    with pytest.raises(urllib.error.URLError, match="refused"):
+        download_dataset("mini", tmp_path, attempts=3, backoff_s=0)
+    assert len(calls) == 3
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_download_does_not_retry_404(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    payload = _build_zip("mini")
+    _register(monkeypatch, payload)
+    calls = _fail_then_succeed(monkeypatch, [_http_error(404)], payload)
+    with pytest.raises(urllib.error.HTTPError):
+        download_dataset("mini", tmp_path, backoff_s=0)
+    assert len(calls) == 1
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_download_does_not_retry_checksum_mismatch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls = _patch_fetch(monkeypatch, b"corrupted")
+    spec = DatasetSpec(url="http://x/mini.zip", sha256="0" * 64)
+    monkeypatch.setitem(beir.DATASETS, "mini", spec)
+    with pytest.raises(ChecksumError):
+        download_dataset("mini", tmp_path, backoff_s=0)
+    assert len(calls) == 1
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_download_rejects_invalid_attempts(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="attempts"):
+        download_dataset("scifact", tmp_path, attempts=0)

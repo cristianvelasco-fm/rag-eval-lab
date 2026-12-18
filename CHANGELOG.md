@@ -7,6 +7,17 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- Dataset download retries transient network errors (connection failures, timeouts,
+  HTTP 429 and 5xx) up to 3 attempts with exponential backoff; checksum mismatches and
+  other HTTP errors still fail immediately.
+
+### Changed
+
+- Dependabot no longer proposes Python minor or major bumps of the Docker base image;
+  patch updates are still proposed.
+
 ## [0.1.0] - 2026-12-18
 
 ### Added
