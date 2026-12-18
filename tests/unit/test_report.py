@@ -1,0 +1,125 @@
+import json
+import subprocess
+from dataclasses import replace
+from pathlib import Path
+
+import pytest
+
+from rag_eval_lab.embed import make_embedder
+from rag_eval_lab.evaluation import __main__ as cli
+from rag_eval_lab.evaluation import runner
+from rag_eval_lab.evaluation.report import baseline_from_report, render_markdown
+from rag_eval_lab.evaluation.runner import ROWS, Report, RowResult, check_regression
+from rag_eval_lab.settings import Settings, get_settings
+
+
+def _report(ndcg: float = 0.6, git_commit: str | None = "abc1234") -> Report:
+    rows = [RowResult(label, strategy, ndcg, 0.5, 0.9) for label, strategy in ROWS]
+    return Report(
+        dataset="scifact",
+        index_name="fixed-256",
+        rows=rows,
+        n_queries=300,
+        embedder="hash-384",
+        pg_search_version="0.28.2",
+        git_commit=git_commit,
+        timestamp="2026-01-02T03:04:05Z",
+        duration_s=1.5,
+    )
+
+
+def _baseline(value: float) -> dict[str, float]:
+    return {strategy: value for _, strategy in ROWS}
+
+
+def test_check_regression_flags_drop() -> None:
+    report = _report(0.6)
+    baseline = _baseline(0.6)
+    baseline["bm25"] = 0.62
+    messages = check_regression(report, baseline)
+    assert len(messages) == 1
+    assert messages[0].startswith("bm25:")
+    assert "0.600" in messages[0]
+    assert "0.620" in messages[0]
+
+
+def test_check_regression_within_tolerance_ok() -> None:
+    assert check_regression(_report(0.6), _baseline(0.609)) == []
+    assert check_regression(_report(0.6), _baseline(0.5)) == []
+
+
+def test_missing_baseline_row_fails() -> None:
+    baseline = _baseline(0.6)
+    del baseline["dense"]
+    messages = check_regression(_report(0.6), baseline)
+    assert len(messages) == 1
+    assert "dense" in messages[0]
+
+
+def test_render_markdown_has_rows_and_attribution() -> None:
+    rows = [
+        RowResult(label, strategy, 0.5 + i / 1000, 0.25, 0.8751)
+        for i, (label, strategy) in enumerate(ROWS)
+    ]
+    markdown = render_markdown(replace(_report(), rows=rows))
+    assert markdown.startswith("<!--")
+    assert "make eval" in markdown.splitlines()[0]
+    assert "| Strategy | nDCG@10 | MRR@10 | Recall@100 |" in markdown
+    positions = [markdown.index(f"| {label} |") for label, _ in ROWS]
+    assert positions == sorted(positions)
+    assert "| BM25 (pg_search) | 0.500 | 0.250 | 0.875 |" in markdown
+    assert "| Hybrid linear α=0.5 | 0.504 | 0.250 | 0.875 |" in markdown  # noqa: RUF001
+    assert "CC BY-NC 2.0" in markdown
+    assert "make index && make eval" in markdown
+    assert "abc1234" in markdown
+    assert "2026-01-02T03:04:05Z" in markdown
+
+
+def test_render_markdown_without_commit() -> None:
+    assert "Commit `unknown`" in render_markdown(_report(git_commit=None))
+
+
+def test_baseline_from_report_rounds_and_keys_by_strategy() -> None:
+    baseline = baseline_from_report(_report(0.66666666))
+    assert baseline == {
+        "dataset": "scifact",
+        "index": "fixed-256",
+        "embedder": "hash-384",
+        "metric": "ndcg@10",
+        "tolerance": 0.01,
+        "rows": {strategy: 0.6667 for _, strategy in ROWS},
+    }
+
+
+def test_report_to_dict_is_json_serialisable() -> None:
+    data = _report().to_dict()
+    assert json.loads(json.dumps(data))["rows"][0]["strategy"] == "bm25"
+
+
+def test_git_commit_is_none_when_git_fails(monkeypatch: pytest.MonkeyPatch) -> None:
+    def failing(*args: object, **kwargs: object) -> None:
+        raise FileNotFoundError("git")
+
+    monkeypatch.setattr(subprocess, "run", failing)
+    assert runner._git_commit() is None
+
+
+def test_make_embedder_hash(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("RAG_EMBEDDER", "hash")
+    embedder = make_embedder(Settings())
+    assert embedder.name == "hash-384"
+
+
+def test_cli_loads_named_dataset_from_data_dir(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    mini = Path(__file__).resolve().parents[1] / "fixtures" / "mini_beir"
+    monkeypatch.setenv("RAG_DATA_DIR", str(tmp_path))
+    get_settings.cache_clear()
+    monkeypatch.setattr(cli, "download_dataset", lambda name, dest: mini)
+    try:
+        name, dataset = cli._load_dataset(cli._build_parser().parse_args(["--dataset", "scifact"]))
+    finally:
+        get_settings.cache_clear()
+    assert name == "scifact"
+    assert len(dataset.corpus) > 0

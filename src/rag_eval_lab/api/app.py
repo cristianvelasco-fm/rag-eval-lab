@@ -23,23 +23,16 @@ from rag_eval_lab.api.schemas import (
 )
 from rag_eval_lab.datasets.beir import Document
 from rag_eval_lab.db.session import make_engine, session_factory
+from rag_eval_lab.embed import make_embedder
 from rag_eval_lab.embed.base import Embedder
-from rag_eval_lab.embed.fastembed import FastEmbedder
-from rag_eval_lab.embed.hashing import HashEmbedder
 from rag_eval_lab.ingest import UnknownIndexError, ingest
 from rag_eval_lab.retrieve.search import search
-from rag_eval_lab.settings import Settings, get_settings
+from rag_eval_lab.settings import get_settings
 
 READINESS_TIMEOUT_S = 2.0
 
 Session = Annotated[AsyncSession, Depends(get_session)]
 EmbedderDep = Annotated[Embedder, Depends(get_embedder)]
-
-
-def _build_embedder(settings: Settings) -> Embedder:
-    if settings.embedder == "hash":
-        return HashEmbedder(settings.embedding_dim)
-    return FastEmbedder(settings.embedding_model)
 
 
 @contextmanager
@@ -62,7 +55,7 @@ def create_app(embedder: Embedder | None = None) -> FastAPI:
         engine = make_engine(settings.database_url)
         app.state.settings = settings
         app.state.session_factory = session_factory(engine)
-        app.state.embedder = embedder if embedder is not None else _build_embedder(settings)
+        app.state.embedder = embedder if embedder is not None else make_embedder(settings)
         try:
             yield
         finally:

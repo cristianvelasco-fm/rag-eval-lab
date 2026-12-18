@@ -1,0 +1,41 @@
+PYTHON ?= python
+DATABASE_URL ?= postgresql+asyncpg://rag:rag@localhost:5432/rag
+TEST_DATABASE_URL ?= postgresql+asyncpg://rag:rag@localhost:5432/rag_test
+
+.DEFAULT_GOAL := help
+.PHONY: help up down migrate index eval baseline test-db test test-unit lint
+
+help: ## List the available targets
+	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F ':.*## ' '{printf "  %-10s %s\n", $$1, $$2}'
+
+up: ## Start the database and wait until it is healthy
+	docker compose up -d --wait db
+
+down: ## Stop the database
+	docker compose down
+
+migrate: ## Apply database migrations
+	RAG_DATABASE_URL=$(DATABASE_URL) $(PYTHON) -m alembic upgrade head
+
+index: migrate ## Download SciFact and build the index
+	RAG_DATABASE_URL=$(DATABASE_URL) $(PYTHON) -m rag_eval_lab.evaluation --dataset scifact --ingest-only
+
+eval: ## Evaluate all strategies, check the baseline and write docs/results.md
+	RAG_DATABASE_URL=$(DATABASE_URL) $(PYTHON) -m rag_eval_lab.evaluation --dataset scifact --check --write-results
+
+baseline: ## Re-record evals/baseline.json and docs/results.md
+	RAG_DATABASE_URL=$(DATABASE_URL) $(PYTHON) -m rag_eval_lab.evaluation --dataset scifact --update-baseline --write-results
+
+test-db: ## Create the throwaway test database if missing
+	docker compose exec -T db psql -U rag -d postgres -tAc "SELECT 1 FROM pg_database WHERE datname = 'rag_test'" | grep -q 1 || docker compose exec -T db createdb -U rag rag_test
+
+test: test-db ## Run the full test suite against the test database
+	RAG_DATABASE_URL=$(TEST_DATABASE_URL) $(PYTHON) -m pytest
+
+test-unit: ## Run the tests that need no database
+	$(PYTHON) -m pytest -m "not integration"
+
+lint: ## Ruff, format check and mypy
+	$(PYTHON) -m ruff check .
+	$(PYTHON) -m ruff format --check .
+	$(PYTHON) -m mypy
