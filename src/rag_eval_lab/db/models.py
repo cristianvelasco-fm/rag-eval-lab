@@ -26,9 +26,10 @@ disjunction, i.e. OR semantics over the query terms):
     ORDER BY score DESC
     LIMIT :limit;
 
-Known limitation (v0.1.0): BM25 statistics (IDF) are computed over the whole `chunks` table. That
-is correct with a single profile; isolate them per index (separate table or partition) before
-adding more.
+`chunks` is LIST-partitioned by `index_name`, one partition per chunking profile, created on
+ingest (see `rag_eval_lab.db.partitions`). Each partition has its own BM25 statistics, so the IDF
+of one profile does not depend on the others (ADR-0006). The primary key therefore includes
+`index_name`, the partition key.
 """
 
 from pgvector.sqlalchemy import Vector
@@ -55,8 +56,8 @@ class Document(Base):
 class Chunk(Base):
     __tablename__ = "chunks"
 
+    index_name: Mapped[str] = mapped_column(Text, primary_key=True)
     id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
-    index_name: Mapped[str] = mapped_column(Text)
     doc_id: Mapped[str] = mapped_column(Text)
     ordinal: Mapped[int]
     text: Mapped[str] = mapped_column(Text)
@@ -80,4 +81,5 @@ class Chunk(Base):
             postgresql_ops={"embedding": "vector_cosine_ops"},
         ),
         Index("chunks_tsv_gin_idx", "tsv", postgresql_using="gin"),
+        {"postgresql_partition_by": "LIST (index_name)"},
     )
