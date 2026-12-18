@@ -1,5 +1,6 @@
 """Search strategies: one entry point over the lexical, dense and hybrid retrievers."""
 
+import asyncio
 from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Literal, get_args
@@ -81,7 +82,8 @@ async def search(
     elif strategy == "ts_rank":
         lexical = await ts_rank_rows(session, index_name, query, candidates)
     if strategy in ("dense", "hybrid_rrf", "hybrid_linear"):
-        vector = embedder.embed_query(query)
+        # Embedding is CPU-bound and synchronous: keep it off the event loop.
+        vector = await asyncio.to_thread(embedder.embed_query, query)
         dense = await dense_rows(session, index_name, vector, candidates)
 
     if strategy in ("bm25", "ts_rank"):

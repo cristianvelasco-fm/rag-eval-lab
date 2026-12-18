@@ -1,5 +1,6 @@
 """Idempotent ingestion keyed by a content hash."""
 
+import asyncio
 import hashlib
 import json
 from collections import Counter
@@ -108,7 +109,8 @@ async def ingest(
             continue
 
         chunks = [(doc.id, c) for doc, _ in pending for c in chunk_document(doc, profile)]
-        vectors = embedder.embed_passages([c.text for _, c in chunks])
+        # Embedding is CPU-bound and synchronous: keep it off the event loop.
+        vectors = await asyncio.to_thread(embedder.embed_passages, [c.text for _, c in chunks])
 
         if replaced_ids:
             await session.execute(

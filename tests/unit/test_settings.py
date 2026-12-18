@@ -25,3 +25,16 @@ def test_defaults(monkeypatch: pytest.MonkeyPatch) -> None:
     assert settings.embedding_dim == 384
     assert settings.embedding_model == "BAAI/bge-small-en-v1.5"
     assert settings.candidates == 100
+
+
+def test_embedder_defaults_to_fastembed_and_accepts_hash(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("RAG_EMBEDDER", raising=False)
+    assert Settings().embedder == "fastembed"
+    monkeypatch.setenv("RAG_EMBEDDER", "hash")
+    assert Settings().embedder == "hash"
+
+
+def test_embedder_rejects_unknown_value(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("RAG_EMBEDDER", "openai")
+    with pytest.raises(ValueError):
+        Settings()
