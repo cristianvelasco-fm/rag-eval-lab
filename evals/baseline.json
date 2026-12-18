@@ -10,5 +10,9 @@
     "dense": 0.7192,
     "hybrid_rrf": 0.7373,
     "hybrid_linear": 0.7442
+  },
+  "ablation": {
+    "fixed-128": 0.7398,
+    "sentence-128": 0.7417
   }
 }

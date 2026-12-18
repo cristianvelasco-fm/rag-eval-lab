@@ -2,7 +2,7 @@
 
 # Retrieval results
 
-Dataset `scifact` (300 queries), index `fixed-256` (fixed-size word chunks), embedding model `BAAI/bge-small-en-v1.5@fastembed-0.10.0`, pg_search 0.28.2. Each method retrieves the top 100 chunks; a document's score is the maximum over its chunks. Hybrid RRF uses k=60; hybrid linear uses min-max normalisation with weight 0.5 on the dense score.
+Dataset `scifact` (300 queries), index `fixed-256` (256-word windows, 32-word overlap), embedding model `BAAI/bge-small-en-v1.5@fastembed-0.10.0`, pg_search 0.28.2. Each method retrieves the top 100 chunks; a document's score is the maximum over its chunks. Hybrid RRF uses k=60; hybrid linear uses min-max normalisation with weight 0.5 on the dense score.
 
 | Strategy | nDCG@10 | MRR@10 | Recall@100 |
 | --- | --- | --- | --- |
@@ -12,13 +12,23 @@ Dataset `scifact` (300 queries), index `fixed-256` (fixed-size word chunks), emb
 | Hybrid RRF | 0.737 | 0.706 | 0.962 |
 | Hybrid linear α=0.5 | 0.744 | 0.714 | 0.962 |
 
+## Chunking ablation
+
+Hybrid linear α=0.5, the best strategy above, on each chunking profile. Same corpus, queries and embedding model; only the chunk boundaries change.
+
+| Index | Chunking | nDCG@10 | MRR@10 | Recall@100 |
+| --- | --- | --- | --- | --- |
+| `fixed-256` | 256-word windows, 32-word overlap | 0.744 | 0.714 | 0.962 |
+| `fixed-128` | 128-word windows, 16-word overlap | 0.740 | 0.712 | 0.962 |
+| `sentence-128` | whole sentences packed up to 128 words, no overlap | 0.742 | 0.709 | 0.957 |
+
 ## Reproduce
 
 ```bash
 make index && make eval
 ```
 
-Commit `e02652e`, generated 2026-12-18T05:13:48Z.
+Commit `7ee8693`, generated 2026-12-18T16:42:03Z.
 
 ## Attribution
 
