@@ -1,3 +1,6 @@
+import hashlib
+import json
+
 import pytest
 
 from rag_eval_lab.datasets.beir import Document
@@ -8,6 +11,7 @@ from rag_eval_lab.ingest.chunking import (
     chunk_document,
     split_sentences,
 )
+from rag_eval_lab.ingest.service import content_hash
 
 PROFILE = PROFILES["fixed-256"]
 
@@ -187,3 +191,19 @@ def test_unknown_split_raises() -> None:
 def test_sentence_profile_with_overlap_raises() -> None:
     with pytest.raises(ValueError, match="overlap"):
         chunk_document(_doc(5), ChunkingProfile("bad", 10, 2, split="sentences"))
+
+
+def test_content_hash_of_word_profiles_ignores_split() -> None:
+    doc = Document(id="d1", title="Cells", text="one two")
+    payload = {
+        "title": "Cells",
+        "text": "one two",
+        "profile": {"name": "fixed-256", "size": 256, "overlap": 32},
+        "embedder": "hash-384",
+    }
+    canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    expected = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+    assert content_hash(doc, PROFILE, "hash-384") == expected
+    assert content_hash(doc, SENTENCE_128, "hash-384") != content_hash(
+        doc, ChunkingProfile("sentence-128", 128, 0), "hash-384"
+    )
