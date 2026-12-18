@@ -9,7 +9,15 @@ from rag_eval_lab.embed import make_embedder
 from rag_eval_lab.evaluation import __main__ as cli
 from rag_eval_lab.evaluation import runner
 from rag_eval_lab.evaluation.report import baseline_from_report, render_markdown
-from rag_eval_lab.evaluation.runner import ROWS, Report, RowResult, check_regression
+from rag_eval_lab.evaluation.runner import (
+    ABLATION_INDEXES,
+    ABLATION_STRATEGY,
+    ROWS,
+    Report,
+    RowResult,
+    check_ablation_regression,
+    check_regression,
+)
 from rag_eval_lab.settings import Settings, get_settings
 
 
@@ -26,6 +34,17 @@ def _report(ndcg: float = 0.6, git_commit: str | None = "abc1234") -> Report:
         timestamp="2026-01-02T03:04:05Z",
         duration_s=1.5,
     )
+
+
+def _ablation(ndcg: float = 0.6) -> list[Report]:
+    """One single-row report per ablation index, as the CLI builds them."""
+    label = next(label for label, strategy in ROWS if strategy == ABLATION_STRATEGY)
+    return [
+        replace(
+            _report(), index_name=name, rows=[RowResult(label, ABLATION_STRATEGY, ndcg, 0.5, 0.9)]
+        )
+        for name in ABLATION_INDEXES
+    ]
 
 
 def _baseline(value: float) -> dict[str, float]:
@@ -75,6 +94,31 @@ def test_render_markdown_has_rows_and_attribution() -> None:
     assert "2026-01-02T03:04:05Z" in markdown
 
 
+def test_render_markdown_describes_main_chunking_without_ablation() -> None:
+    markdown = render_markdown(_report())
+    assert "index `fixed-256` (256-word windows, 32-word overlap)" in markdown
+    assert "fixed-size word chunks" not in markdown
+    assert "Chunking ablation" not in markdown
+
+
+def test_render_markdown_has_ablation_section() -> None:
+    ablation = _ablation(0.6)
+    ablation[0] = replace(ablation[0], rows=[replace(ablation[0].rows[0], ndcg_at_10=0.5123)])
+    markdown = render_markdown(replace(_report(0.7)), ablation)
+    assert "## Chunking ablation" in markdown
+    assert "| Index | Chunking | nDCG@10 | MRR@10 | Recall@100 |" in markdown
+    rows = [
+        "| `fixed-256` | 256-word windows, 32-word overlap | 0.700 | 0.500 | 0.900 |",
+        "| `fixed-128` | 128-word windows, 16-word overlap | 0.512 | 0.500 | 0.900 |",
+        "| `sentence-128` | whole sentences packed up to 128 words, no overlap "
+        "| 0.600 | 0.500 | 0.900 |",
+    ]
+    positions = [markdown.index(row) for row in rows]
+    assert positions == sorted(positions)
+    assert markdown.index("| Strategy |") < markdown.index("## Chunking ablation")
+    assert markdown.index("## Chunking ablation") < markdown.index("## Reproduce")
+
+
 def test_render_markdown_without_commit() -> None:
     assert "Commit `unknown`" in render_markdown(_report(git_commit=None))
 
@@ -88,7 +132,39 @@ def test_baseline_from_report_rounds_and_keys_by_strategy() -> None:
         "metric": "ndcg@10",
         "tolerance": 0.01,
         "rows": {strategy: 0.6667 for _, strategy in ROWS},
+        "ablation": {},
     }
+
+
+def test_baseline_from_report_records_ablation_per_index() -> None:
+    baseline = baseline_from_report(_report(), _ablation(0.66666666))
+    assert baseline["ablation"] == {name: 0.6667 for name in ABLATION_INDEXES}
+    assert json.loads(json.dumps(baseline)) == baseline
+
+
+def test_check_ablation_regression_flags_drop() -> None:
+    baseline = {name: 0.6 for name in ABLATION_INDEXES}
+    baseline["sentence-128"] = 0.62
+    messages = check_ablation_regression(_ablation(0.6), baseline)
+    assert len(messages) == 1
+    assert messages[0].startswith("ablation sentence-128:")
+    assert "0.600" in messages[0]
+    assert "0.620" in messages[0]
+
+
+def test_check_ablation_regression_within_tolerance_and_improvement_ok() -> None:
+    assert check_ablation_regression(_ablation(0.6), {n: 0.609 for n in ABLATION_INDEXES}) == []
+    assert check_ablation_regression(_ablation(0.6), {n: 0.5 for n in ABLATION_INDEXES}) == []
+
+
+def test_missing_ablation_baseline_entry_fails() -> None:
+    messages = check_ablation_regression(_ablation(0.6), {"fixed-128": 0.6})
+    assert messages == ["ablation sentence-128: missing from baseline"]
+    assert len(check_ablation_regression(_ablation(0.6), {})) == len(ABLATION_INDEXES)
+
+
+def test_check_ablation_regression_without_reports_passes() -> None:
+    assert check_ablation_regression([], {}) == []
 
 
 def test_report_to_dict_is_json_serialisable() -> None:

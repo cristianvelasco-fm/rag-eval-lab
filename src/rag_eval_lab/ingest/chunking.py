@@ -30,6 +30,12 @@ class ChunkingProfile:
                 f"invalid chunking profile {self.name!r}: split must be 'words' or 'sentences'"
             )
 
+    def describe(self) -> str:
+        """One-line description of the chunking method, for reports."""
+        if self.split == "sentences":
+            return f"whole sentences packed up to {self.size} words, no overlap"
+        return f"{self.size}-word windows, {self.overlap}-word overlap"
+
 
 @dataclass(frozen=True)
 class Chunk:

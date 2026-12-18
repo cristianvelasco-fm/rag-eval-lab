@@ -2,6 +2,7 @@
 
 import subprocess
 import time
+from collections.abc import Sequence
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from typing import Any
@@ -23,6 +24,10 @@ ROWS: list[tuple[str, Strategy]] = [
     ("Hybrid RRF", "hybrid_rrf"),
     ("Hybrid linear α=0.5", "hybrid_linear"),  # noqa: RUF001
 ]
+
+# The ablation scores one strategy (the best one in v0.1.0) on each extra chunking profile.
+ABLATION_STRATEGY: Strategy = "hybrid_linear"
+ABLATION_INDEXES = ("fixed-128", "sentence-128")
 
 TOP_K = 100
 
@@ -98,8 +103,9 @@ async def evaluate(
     index_name: str,
     embedder: Embedder,
     dataset_name: str = "scifact",
+    strategies: Sequence[tuple[str, Strategy]] | None = None,
 ) -> Report:
-    """Score every strategy in `ROWS` over the queries of `dataset`.
+    """Score the `strategies` (default: every row in `ROWS`) over the queries of `dataset`.
 
     Queries are processed in id order so runs are deterministic. Each metric is the mean
     over the queries that have qrels.
@@ -113,7 +119,7 @@ async def evaluate(
 
     query_ids = sorted(qid for qid in dataset.queries if qid in dataset.qrels)
     rows: list[RowResult] = []
-    for label, strategy in ROWS:
+    for label, strategy in ROWS if strategies is None else strategies:
         ndcg: list[float] = []
         mrr: list[float] = []
         recall: list[float] = []
@@ -158,4 +164,26 @@ def check_regression(report: Report, baseline: dict[str, float], tol: float = 0.
             problems.append(
                 f"{row.strategy}: nDCG@10 {row.ndcg_at_10:.3f} < baseline {expected:.3f} - {tol:g}"
             )
+    return problems
+
+
+def check_ablation_regression(
+    reports: Sequence[Report], baseline: dict[str, float], tol: float = 0.01
+) -> list[str]:
+    """Like `check_regression` for the ablation: one single-row report per extra index.
+
+    `baseline` maps index name to the ablation strategy's nDCG@10. An index without a
+    baseline entry is a problem, as is a drop of more than `tol`.
+    """
+    problems: list[str] = []
+    for report in reports:
+        expected = baseline.get(report.index_name)
+        for row in report.rows:
+            if expected is None:
+                problems.append(f"ablation {report.index_name}: missing from baseline")
+            elif row.ndcg_at_10 < expected - tol:
+                problems.append(
+                    f"ablation {report.index_name}: {row.strategy} nDCG@10 {row.ndcg_at_10:.3f} "
+                    f"< baseline {expected:.3f} - {tol:g}"
+                )
     return problems
