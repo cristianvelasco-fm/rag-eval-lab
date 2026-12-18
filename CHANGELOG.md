@@ -7,6 +7,8 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-18
+
 ### Added
 
 - Chunking profiles `fixed-128` (128-word windows, 16 words of overlap) and `sentence-128`
@@ -62,5 +64,6 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   caching, and a compose smoke test.
 - Architecture decision records and an architecture document under `docs/`.
 
-[Unreleased]: https://github.com/cristianvelasco-fm/rag-eval-lab/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/cristianvelasco-fm/rag-eval-lab/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/cristianvelasco-fm/rag-eval-lab/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/cristianvelasco-fm/rag-eval-lab/releases/tag/v0.1.0
