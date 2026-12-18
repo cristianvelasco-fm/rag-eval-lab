@@ -9,6 +9,8 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Baseline checks reject a different index (chunking profile), alongside dataset and embedder
+  mismatches.
 - Dataset download retries transient network errors (connection failures, timeouts,
   HTTP 429 and 5xx) up to 3 attempts with exponential backoff; checksum mismatches and
   other HTTP errors still fail immediately.
