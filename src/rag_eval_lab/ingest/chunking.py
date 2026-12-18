@@ -1,15 +1,23 @@
 from dataclasses import dataclass
 
 from rag_eval_lab.datasets.beir import Document
+from rag_eval_lab.db.partitions import validate_index_name
 
 
 @dataclass(frozen=True)
 class ChunkingProfile:
-    """Fixed-size word windows: `size` words per chunk, `overlap` words shared."""
+    """Fixed-size word windows: `size` words per chunk, `overlap` words shared.
+
+    The name doubles as the index name and names the profile's table partition, so it must be
+    lowercase letters, digits and hyphens (`ValueError` otherwise).
+    """
 
     name: str
     size: int
     overlap: int
+
+    def __post_init__(self) -> None:
+        validate_index_name(self.name)
 
 
 @dataclass(frozen=True)
