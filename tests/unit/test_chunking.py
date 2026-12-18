@@ -1,7 +1,13 @@
 import pytest
 
 from rag_eval_lab.datasets.beir import Document
-from rag_eval_lab.ingest.chunking import PROFILES, Chunk, ChunkingProfile, chunk_document
+from rag_eval_lab.ingest.chunking import (
+    PROFILES,
+    Chunk,
+    ChunkingProfile,
+    chunk_document,
+    split_sentences,
+)
 
 PROFILE = PROFILES["fixed-256"]
 
@@ -75,3 +81,109 @@ def test_title_counts_toward_size_and_only_in_first_chunk() -> None:
 def test_invalid_profile_raises(size: int, overlap: int) -> None:
     with pytest.raises(ValueError):
         chunk_document(_doc(5), ChunkingProfile("bad", size, overlap))
+
+
+FIXED_128 = PROFILES["fixed-128"]
+SENTENCE_128 = PROFILES["sentence-128"]
+
+
+def _sentence(n_words: int, tag: str) -> str:
+    return " ".join(f"{tag}{i}" for i in range(n_words)).capitalize() + "."
+
+
+def test_fixed_256_output_is_unchanged() -> None:
+    doc = Document(id="d1", title="Cells", text=" ".join(f"w{i}" for i in range(300)))
+    chunks = chunk_document(doc, PROFILE)
+    assert [len(c.text.split()) for c in chunks] == [256, 77]
+    assert chunks[0].text.startswith("Cells. w0 w1 w2 ")
+    assert chunks[0].text.endswith(" w253 w254")
+    assert chunks[1].text.startswith("w223 w224 ")
+    assert chunks[1].text.endswith(" w298 w299")
+
+
+def test_fixed_128_windows_and_overlap() -> None:
+    assert (FIXED_128.size, FIXED_128.overlap, FIXED_128.split) == (128, 16, "words")
+    chunks = chunk_document(_doc(300), FIXED_128)
+    assert [len(c.text.split()) for c in chunks] == [128, 128, 77]
+    assert chunks[0].text.split()[-16:] == chunks[1].text.split()[:16]
+
+
+def test_sentence_profile_definition() -> None:
+    assert (SENTENCE_128.size, SENTENCE_128.overlap, SENTENCE_128.split) == (128, 0, "sentences")
+
+
+def test_sentences_pack_whole_sentences_without_overlap() -> None:
+    text = " ".join([_sentence(60, "a"), _sentence(60, "b"), _sentence(60, "c")])
+    chunks = chunk_document(Document(id="d1", title="", text=text), SENTENCE_128)
+    assert [len(c.text.split()) for c in chunks] == [120, 60]
+    assert chunks[0].text.endswith("b59.")
+    assert chunks[1].text.startswith("C0 ")
+
+
+def test_sentences_short_doc_single_chunk_with_title() -> None:
+    doc = Document(id="d1", title="Cells", text="First one. Second one! Third? Yes.")
+    assert chunk_document(doc, SENTENCE_128) == [
+        Chunk("d1", 0, "Cells. First one. Second one! Third? Yes.")
+    ]
+
+
+def test_sentence_split_ignores_lowercase_and_abbreviations() -> None:
+    text = (
+        "We tested drugs, e.g. Aspirin, in mice. Results by Smith et al. Show a gain "
+        "vs. Controls (see Fig. 2). Dose was approx. 5 mg. Next 3 trials followed."
+    )
+    assert split_sentences(text) == [
+        "We tested drugs, e.g. Aspirin, in mice.",
+        "Results by Smith et al. Show a gain vs. Controls (see Fig. 2).",
+        "Dose was approx. 5 mg.",
+        "Next 3 trials followed.",
+    ]
+
+
+def test_sentence_split_boundary_characters() -> None:
+    assert split_sentences('One. "Two" ends. (Three) 4 five.') == [
+        "One.",
+        '"Two" ends.',
+        "(Three) 4 five.",
+    ]
+    assert split_sentences("  \n ") == []
+
+
+def test_long_sentence_falls_back_to_word_windows() -> None:
+    long_sentence = _sentence(300, "x")
+    text = f"{_sentence(10, 'a')} {long_sentence} {_sentence(20, 'b')}"
+    chunks = chunk_document(Document(id="d1", title="", text=text), SENTENCE_128)
+    assert [len(c.text.split()) for c in chunks] == [10, 128, 128, 64]
+    assert chunks[1].text.startswith("X0 ")
+    assert chunks[2].text.startswith("x128 ")
+    assert chunks[3].text.startswith("x256 ")
+    assert chunks[3].text.endswith("b19.")
+
+
+@pytest.mark.parametrize("profile", [FIXED_128, SENTENCE_128])
+def test_new_profiles_keep_invariants(profile: ChunkingProfile) -> None:
+    for n in (0, 1, 127, 128, 129, 300, 900):
+        text = " ".join(_sentence(7, f"s{i}_") for i in range(n // 7)) + " tail words"
+        doc = Document(id="d1", title="Title", text=text if n else "")
+        chunks = chunk_document(doc, profile)
+        assert [c.ordinal for c in chunks] == list(range(len(chunks)))
+        assert all(len(c.text.split()) <= profile.size for c in chunks)
+        assert chunks[0].text.startswith("Title.")
+        assert all("Title" not in c.text for c in chunks[1:])
+
+
+def test_sentence_chunk_edge_cases() -> None:
+    empty = Document(id="d1", title="", text="")
+    assert chunk_document(empty, SENTENCE_128) == [Chunk("d1", 0, "")]
+    title_only = Document(id="d1", title="Cells", text="")
+    assert chunk_document(title_only, SENTENCE_128) == [Chunk("d1", 0, "Cells.")]
+
+
+def test_unknown_split_raises() -> None:
+    with pytest.raises(ValueError, match="split"):
+        ChunkingProfile("bad", 10, 0, split="paragraphs")  # type: ignore[arg-type]
+
+
+def test_sentence_profile_with_overlap_raises() -> None:
+    with pytest.raises(ValueError, match="overlap"):
+        chunk_document(_doc(5), ChunkingProfile("bad", 10, 2, split="sentences"))

@@ -35,12 +35,17 @@ def content_hash(doc: Document, profile: ChunkingProfile, embedder_name: str) ->
     """SHA-256 of the canonical JSON of everything that determines a document's chunks.
 
     Changing the text, the title, the chunking profile or the embedder yields a new hash,
-    so the document is re-chunked and re-embedded on the next ingestion.
+    so the document is re-chunked and re-embedded on the next ingestion. Word-window
+    profiles leave `split` out of the hashed profile, so hashes stored before the field
+    existed stay valid.
     """
+    profile_fields = asdict(profile)
+    if profile.split == "words":
+        del profile_fields["split"]
     payload = {
         "title": doc.title,
         "text": doc.text,
-        "profile": asdict(profile),
+        "profile": profile_fields,
         "embedder": embedder_name,
     }
     canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
