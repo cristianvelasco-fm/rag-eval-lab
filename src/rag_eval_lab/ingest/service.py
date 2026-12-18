@@ -15,6 +15,7 @@ from rag_eval_lab.datasets.beir import Document
 from rag_eval_lab.db.models import EMBEDDING_DIM
 from rag_eval_lab.db.models import Chunk as ChunkRow
 from rag_eval_lab.db.models import Document as DocumentRow
+from rag_eval_lab.db.partitions import ensure_partition
 from rag_eval_lab.embed.base import Embedder
 from rag_eval_lab.ingest.chunking import PROFILES, ChunkingProfile, chunk_document
 
@@ -82,6 +83,10 @@ async def ingest(
     duplicates = sorted(i for i, n in Counter(d.id for d in docs).items() if n > 1)
     if duplicates:
         raise ValueError(f"duplicate document ids in one call: {duplicates[:5]}")
+
+    # Each profile lives in its own partition of `chunks`, created on first use.
+    await ensure_partition(session, index_name)
+    await session.commit()
 
     result = IngestResult(ingested=0, skipped=0, replaced=0)
     for start in range(0, len(docs), batch_size):
