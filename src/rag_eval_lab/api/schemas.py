@@ -1,6 +1,6 @@
 """Request and response models of the HTTP API."""
 
-from typing import Annotated
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -56,4 +56,37 @@ class SearchResponse(_Model):
     results: list[SearchHit]
     strategy: Strategy
     index: str
+    took_ms: float
+
+
+class AnswerRequest(_Model):
+    query: Annotated[str, Field(max_length=MAX_QUERY_CHARS)]
+    index: str = "fixed-256"
+    strategy: Strategy = "hybrid_linear"
+    k_docs: Annotated[int, Field(ge=1, le=20)] = 5
+    max_sentences: Annotated[int, Field(ge=1, le=10)] = 3
+    extractor: Literal["similarity", "lead"] = "similarity"
+
+    @field_validator("query")
+    @classmethod
+    def _query_not_blank(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("query must not be blank")
+        return value
+
+
+class CitationOut(_Model):
+    n: int
+    doc_id: str
+    start: int
+    end: int
+    text: str
+
+
+class AnswerResponse(_Model):
+    answer: str
+    citations: list[CitationOut]
+    strategy: Strategy
+    index: str
+    extractor: str
     took_ms: float

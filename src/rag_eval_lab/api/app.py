@@ -13,8 +13,14 @@ from sqlalchemy.exc import DBAPIError, InterfaceError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from rag_eval_lab import __version__
+from rag_eval_lab.answer import make_extractor
+from rag_eval_lab.answer.base import Extractor
+from rag_eval_lab.answer.service import DocumentTextMissingError, answer
 from rag_eval_lab.api.deps import get_embedder, get_reranker, get_session
 from rag_eval_lab.api.schemas import (
+    AnswerRequest,
+    AnswerResponse,
+    CitationOut,
     IngestRequest,
     IngestResponse,
     SearchHit,
@@ -45,6 +51,8 @@ def _http_errors(index: str) -> Iterator[None]:
         yield
     except UnknownIndexError:
         raise HTTPException(status_code=404, detail=f"unknown index: {index}") from None
+    except DocumentTextMissingError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from None
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from None
 
@@ -63,6 +71,7 @@ def create_app(embedder: Embedder | None = None, reranker: Reranker | None = Non
         app.state.session_factory = session_factory(engine)
         app.state.embedder = embedder if embedder is not None else make_embedder(settings)
         app.state.reranker = reranker if reranker is not None else make_reranker(settings)
+        app.state.extractors = {}
         try:
             yield
         finally:
@@ -114,6 +123,48 @@ def create_app(embedder: Embedder | None = None, reranker: Reranker | None = Non
             results=[SearchHit(doc_id=r.doc_id, score=r.score, snippet=r.snippet) for r in results],
             strategy=body.strategy,
             index=body.index,
+            took_ms=took_ms,
+        )
+
+    def extractor_for(request: Request, name: str) -> Extractor:
+        """The app's extractor called `name`, created on first use."""
+        cache: dict[str, Extractor] = request.app.state.extractors
+        if name not in cache:
+            cache[name] = make_extractor(name, request.app.state.embedder)
+        return cache[name]
+
+    @app.post("/answer", response_model=AnswerResponse)
+    async def post_answer(
+        body: AnswerRequest,
+        session: Session,
+        embedder: EmbedderDep,
+        reranker: RerankerDep,
+        request: Request,
+    ) -> AnswerResponse:
+        start = time.perf_counter()
+        with _http_errors(body.index):
+            extracted, _ = await answer(
+                session,
+                body.index,
+                body.query,
+                body.strategy,
+                body.k_docs,
+                body.max_sentences,
+                extractor_for(request, body.extractor),
+                embedder,
+                reranker,
+                candidates=request.app.state.settings.candidates,
+            )
+        took_ms = (time.perf_counter() - start) * 1000
+        return AnswerResponse(
+            answer=extracted.text,
+            citations=[
+                CitationOut(n=c.n, doc_id=c.doc_id, start=c.start, end=c.end, text=c.text)
+                for c in extracted.citations
+            ],
+            strategy=body.strategy,
+            index=body.index,
+            extractor=body.extractor,
             took_ms=took_ms,
         )
 

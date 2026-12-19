@@ -149,4 +149,4 @@ async def test_readyz_unavailable_is_503(offline_client: AsyncClient) -> None:
 async def test_openapi_schema_lists_endpoints(client: AsyncClient) -> None:
     schema = (await client.get("/openapi.json")).json()
     assert schema["info"]["version"] == __version__
-    assert set(schema["paths"]) == {"/documents", "/search", "/healthz", "/readyz"}
+    assert set(schema["paths"]) == {"/documents", "/search", "/answer", "/healthz", "/readyz"}
