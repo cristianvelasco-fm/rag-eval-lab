@@ -13,7 +13,7 @@ from sqlalchemy.exc import DBAPIError, InterfaceError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from rag_eval_lab import __version__
-from rag_eval_lab.api.deps import get_embedder, get_session
+from rag_eval_lab.api.deps import get_embedder, get_reranker, get_session
 from rag_eval_lab.api.schemas import (
     IngestRequest,
     IngestResponse,
@@ -26,6 +26,8 @@ from rag_eval_lab.db.session import make_engine, session_factory
 from rag_eval_lab.embed import make_embedder
 from rag_eval_lab.embed.base import Embedder
 from rag_eval_lab.ingest import UnknownIndexError, ingest
+from rag_eval_lab.rerank import make_reranker
+from rag_eval_lab.rerank.base import Reranker
 from rag_eval_lab.retrieve.search import search
 from rag_eval_lab.settings import get_settings
 
@@ -33,6 +35,7 @@ READINESS_TIMEOUT_S = 2.0
 
 Session = Annotated[AsyncSession, Depends(get_session)]
 EmbedderDep = Annotated[Embedder, Depends(get_embedder)]
+RerankerDep = Annotated[Reranker, Depends(get_reranker)]
 
 
 @contextmanager
@@ -46,8 +49,11 @@ def _http_errors(index: str) -> Iterator[None]:
         raise HTTPException(status_code=422, detail=str(exc)) from None
 
 
-def create_app(embedder: Embedder | None = None) -> FastAPI:
-    """Build the API. Without `embedder`, one is created from the settings at startup."""
+def create_app(embedder: Embedder | None = None, reranker: Reranker | None = None) -> FastAPI:
+    """Build the API. Without `embedder` or `reranker`, one is created from the settings.
+
+    The reranker loads its model on the first rerank request, not at startup.
+    """
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -56,6 +62,7 @@ def create_app(embedder: Embedder | None = None) -> FastAPI:
         app.state.settings = settings
         app.state.session_factory = session_factory(engine)
         app.state.embedder = embedder if embedder is not None else make_embedder(settings)
+        app.state.reranker = reranker if reranker is not None else make_reranker(settings)
         try:
             yield
         finally:
@@ -81,7 +88,11 @@ def create_app(embedder: Embedder | None = None) -> FastAPI:
 
     @app.post("/search", response_model=SearchResponse)
     async def post_search(
-        body: SearchRequest, session: Session, embedder: EmbedderDep, request: Request
+        body: SearchRequest,
+        session: Session,
+        embedder: EmbedderDep,
+        reranker: RerankerDep,
+        request: Request,
     ) -> SearchResponse:
         start = time.perf_counter()
         with _http_errors(body.index):
@@ -93,6 +104,7 @@ def create_app(embedder: Embedder | None = None) -> FastAPI:
                 body.k,
                 embedder,
                 candidates=request.app.state.settings.candidates,
+                reranker=reranker,
             )
         took_ms = (time.perf_counter() - start) * 1000
         return SearchResponse(

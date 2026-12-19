@@ -8,6 +8,7 @@ from rag_eval_lab import __version__
 from rag_eval_lab.api import create_app
 from rag_eval_lab.db.session import make_engine
 from rag_eval_lab.embed.hashing import HashEmbedder
+from rag_eval_lab.rerank import OverlapReranker
 from rag_eval_lab.settings import get_settings
 
 pytestmark = pytest.mark.integration
@@ -22,7 +23,7 @@ DOCS = [
 
 
 async def _serve() -> AsyncIterator[AsyncClient]:
-    app = create_app(HashEmbedder())
+    app = create_app(HashEmbedder(), OverlapReranker())
     # ASGITransport does not run the lifespan, so enter it explicitly.
     async with (
         app.router.lifespan_context(app),
@@ -76,6 +77,18 @@ async def test_search_response_shape(client: AsyncClient) -> None:
     assert body["took_ms"] >= 0
     assert 0 < len(body["results"]) <= 2
     assert set(body["results"][0]) == {"doc_id", "score", "snippet"}
+
+
+async def test_search_with_reranker_strategy(client: AsyncClient) -> None:
+    await client.post("/documents", json={"documents": DOCS})
+    resp = await client.post(
+        "/search", json={"query": "rockets orbit", "strategy": "hybrid_linear_rerank", "k": 2}
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["strategy"] == "hybrid_linear_rerank"
+    assert body["results"][0]["doc_id"] == "d2"
+    assert len(body["results"]) <= 2
 
 
 async def test_ingest_twice_reports_skipped(client: AsyncClient) -> None:
