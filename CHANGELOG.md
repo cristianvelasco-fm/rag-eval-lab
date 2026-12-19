@@ -9,6 +9,14 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- `hybrid_linear_rerank` strategy: the top 100 hybrid linear documents rescored by a small
+  CPU cross-encoder (`Xenova/ms-marco-MiniLM-L-6-v2` through fastembed, loaded on first use)
+  on their best chunk text, available in the API and as the last row of the results table. On
+  SciFact it lowers nDCG@10 from 0.744 to 0.687 (p (Holm) 0.0007); the evaluation stores
+  the reranking latency in its JSON report, outside the CI gate
+  ([ADR-0009](docs/adr/0009-cross-encoder-reranker.md)).
+- `RAG_RERANKER_MODEL` setting; `RAG_EMBEDDER=hash` also selects an offline token-overlap
+  reranker for tests.
 - Paired sign-flip randomisation test over per-query nDCG@10 with a Holm adjustment, and a
   "Significance" section in `docs/results.md` that reports which differences between
   neighbouring rows and chunking profiles are real. Result rows now keep their per-query
