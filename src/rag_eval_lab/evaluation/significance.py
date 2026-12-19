@@ -1,4 +1,4 @@
-"""Paired significance tests over per-query nDCG@10 for the results page."""
+"""Paired significance tests over per-query scores (nDCG@10 and answer F1) for the results page."""
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -28,7 +28,7 @@ class Pair:
 
 @dataclass(frozen=True)
 class Comparison:
-    """A tested pair: mean nDCG@10 difference with its raw and Holm-adjusted p-value."""
+    """A tested pair: mean score difference with its raw and Holm-adjusted p-value."""
 
     label: str
     delta: float
@@ -36,13 +36,15 @@ class Comparison:
     p_holm: float
 
 
-# Neighbouring rows of the main table (strategy names), plus ts_rank against BM25, the big gap.
+# Neighbouring rows of the main table (strategy names), plus ts_rank against BM25, the big gap,
+# and the two answer extractors (compared on their per-query F1).
 MAIN_PAIRS: tuple[Pair, ...] = (
     Pair("ts_rank vs BM25", "ts_rank", "bm25"),
     Pair("BM25 vs Dense", "bm25", "dense"),
     Pair("Dense vs Hybrid RRF", "dense", "hybrid_rrf"),
     Pair("Hybrid RRF vs Hybrid linear", "hybrid_rrf", "hybrid_linear"),
     Pair("Hybrid linear vs + reranker", "hybrid_linear", "hybrid_linear_rerank"),
+    Pair("Answer: lead vs similarity", "lead", "similarity"),
 )
 
 # Chunking profiles (index names) compared on `ABLATION_STRATEGY`.
@@ -112,13 +114,16 @@ def _row(report: Report, strategy: str) -> RowResult | None:
 def compare(report: Report, ablation: Sequence[Report] = ()) -> list[Comparison]:
     """Test every pair of `MAIN_PAIRS` and `ABLATION_PAIRS` that the reports can answer.
 
-    Main pairs compare strategies on the main index; ablation pairs compare `ABLATION_STRATEGY`
+    Main pairs compare strategies on the main index, or answer extractors when the report has
+    an answer evaluation; ablation pairs compare `ABLATION_STRATEGY`
     across indexes. A pair is skipped when a row is missing or has no per-query scores. The
     Holm adjustment covers exactly the comparisons returned.
     """
     by_strategy: dict[str, dict[str, float]] = {
         row.strategy: row.per_query_ndcg_at_10 for row in report.rows
     }
+    if report.answers is not None:  # extractor names never collide with strategy names
+        by_strategy.update({row.extractor: row.per_query_f1 for row in report.answers.rows})
     by_index: dict[str, dict[str, float]] = {}
     main_row = _row(report, ABLATION_STRATEGY)
     if main_row is not None:

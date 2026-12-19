@@ -1,17 +1,21 @@
 import asyncio
 import io
 import json
+import shutil
 import sys
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from pathlib import Path
 
 import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from rag_eval_lab.answer import EXTRACTORS, Answer, Citation, SourceDocument
 from rag_eval_lab.datasets.beir import BeirDataset, load_beir
+from rag_eval_lab.datasets.scifact_rationales import load_evidence, load_sentence_spans
 from rag_eval_lab.db.session import make_engine
 from rag_eval_lab.embed import HashEmbedder
+from rag_eval_lab.evaluation import runner
 from rag_eval_lab.evaluation.__main__ import main
 from rag_eval_lab.evaluation.runner import (
     ABLATION_INDEXES,
@@ -19,6 +23,7 @@ from rag_eval_lab.evaluation.runner import (
     ROWS,
     IndexIncompleteError,
     evaluate,
+    evaluate_answers,
 )
 from rag_eval_lab.ingest import ingest
 from rag_eval_lab.rerank import OverlapReranker
@@ -117,6 +122,38 @@ async def test_evaluate_raises_when_index_incomplete(
         await evaluate(db_session, dataset, INDEX, HashEmbedder(), RERANKER)
 
 
+async def test_evaluate_answers_scores_every_extractor(
+    indexed: AsyncSession, dataset: BeirDataset
+) -> None:
+    evidence = load_evidence(MINI)
+    spans = load_sentence_spans(MINI / "rationales" / "corpus.jsonl", dataset.corpus)
+    report = await evaluate_answers(indexed, dataset, evidence, spans, INDEX, HashEmbedder())
+    assert [row.extractor for row in report.rows] == list(EXTRACTORS)
+    assert report.n_queries == len(evidence) == 2
+    assert 0.0 <= report.retrieval_ceiling <= 1.0
+    for row in report.rows:
+        assert row.citation_validity == 1.0
+        assert set(row.per_query_f1) == set(evidence)
+        assert row.f1 == pytest.approx(sum(row.per_query_f1.values()) / report.n_queries)
+        for value in (row.precision, row.recall, row.f1, row.evidence_hit):
+            assert 0.0 <= value <= 1.0
+    # The evidence of both queries is the sentence that answers them, in a retrieved document.
+    assert report.retrieval_ceiling == 1.0
+    similarity = report.rows[0]
+    assert similarity.evidence_hit == 1.0
+    again = await evaluate_answers(indexed, dataset, evidence, spans, INDEX, HashEmbedder())
+    assert again == report
+
+
+async def test_evaluate_answers_without_evidence_scores_nothing(
+    indexed: AsyncSession, dataset: BeirDataset
+) -> None:
+    report = await evaluate_answers(indexed, dataset, {}, {}, INDEX, HashEmbedder())
+    assert report.n_queries == 0
+    assert report.retrieval_ceiling == 0.0
+    assert all(row.f1 == 0.0 and row.citation_validity == 0.0 for row in report.rows)
+
+
 # The CLI runs its own event loop through `asyncio.run`, so these tests are synchronous and
 # do not use `db_session`; they clean the tables through a throwaway loop instead.
 
@@ -180,6 +217,11 @@ def test_cli_update_baseline_then_check_passes(
     assert saved["reranker"] == "token-overlap"
     assert set(saved["rerank_latency"]) == {"mean_ms", "p50_ms", "p95_ms", "n_queries"}
     assert data["reranker"] == "token-overlap"
+    assert set(data["answer"]) == set(EXTRACTORS)
+    assert "## Answer evidence" in out
+    assert "## Answer evidence" in results.read_text(encoding="utf-8")
+    assert saved["answers"]["n_queries"] == 2
+    assert [row["citation_validity"] for row in saved["answers"]["rows"]] == [1.0, 1.0]
     for name in ABLATION_INDEXES:
         extra = list((tmp_path / "reports").glob(f"*-mini_beir-{name}.json"))
         assert len(extra) == 1
@@ -336,3 +378,71 @@ def test_cli_survives_console_that_cannot_encode_report(
 def test_cli_update_baseline_with_check_is_usage_error(capsys: pytest.CaptureFixture[str]) -> None:
     assert main(["--dataset-path", str(MINI), "--update-baseline", "--check"]) == 2
     assert "cannot be combined" in capsys.readouterr().err
+
+
+@pytest.mark.usefixtures("cli_env")
+def test_cli_check_covers_the_answers(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    baseline = tmp_path / "baseline.json"
+    assert main(_args(tmp_path, "--ingest", "--update-baseline", str(baseline))) == 0
+    data = json.loads(baseline.read_text(encoding="utf-8"))
+    capsys.readouterr()
+
+    data["answer"]["similarity"] = 1.5
+    baseline.write_text(json.dumps(data), encoding="utf-8")
+    assert main(_args(tmp_path, "--check")) == 1
+    assert "answer similarity: F1" in capsys.readouterr().err
+    # Without the answer evaluation the retrieval rows alone pass.
+    assert main(_args(tmp_path, "--check", "--no-answers")) == 0
+
+    del data["answer"]["lead"]
+    data["answer"]["similarity"] = 0.0
+    baseline.write_text(json.dumps(data), encoding="utf-8")
+    assert main(_args(tmp_path, "--check")) == 1
+    assert "answer lead: missing from baseline" in capsys.readouterr().err
+
+
+class _ForeignCitationExtractor:
+    """Cites text that is not in the retrieved document, as a broken extractor would."""
+
+    name = "broken"
+
+    def extract(self, query: str, docs: Sequence[SourceDocument], max_sentences: int) -> Answer:
+        return Answer("Made up. [1]", [Citation(1, docs[0].doc_id, 0, 8, "Made up.")])
+
+
+@pytest.mark.usefixtures("cli_env")
+def test_cli_fails_when_a_citation_is_invalid(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        runner, "make_extractor", lambda name, embedder: _ForeignCitationExtractor()
+    )
+    results = tmp_path / "results.md"
+    argv = _args(tmp_path, "--ingest", "--write-results", str(results))
+    assert main(argv) == 1
+    assert "invalid citations" in capsys.readouterr().err
+    assert not results.exists()
+
+
+@pytest.mark.usefixtures("cli_env")
+def test_cli_no_answers_skips_the_evaluation_and_conflicts_with_writing_flags(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert main(_args(tmp_path, "--ingest", "--no-ablation", "--no-answers")) == 0
+    assert "Answer evidence" not in capsys.readouterr().out
+    for flag in ("--update-baseline", "--write-results"):
+        assert main(_args(tmp_path, "--no-answers", flag, str(tmp_path / "out"))) == 2
+        assert "--no-answers cannot be combined" in capsys.readouterr().err
+    assert not (tmp_path / "out").exists()
+
+
+@pytest.mark.usefixtures("cli_env")
+def test_cli_without_rationales_points_to_the_flag(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    bare = tmp_path / "bare"
+    shutil.copytree(MINI, bare, ignore=shutil.ignore_patterns("rationales"))
+    argv = ["--dataset-path", str(bare), "--reports-dir", str(tmp_path / "reports")]
+    assert main([*argv, "--ingest", "--no-ablation"]) == 2
+    assert "--no-answers" in capsys.readouterr().err
+    assert main([*argv, "--no-ablation", "--no-answers"]) == 0

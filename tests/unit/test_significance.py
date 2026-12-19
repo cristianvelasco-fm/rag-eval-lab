@@ -1,3 +1,5 @@
+from dataclasses import replace
+
 import pytest
 
 from rag_eval_lab.evaluation.report import render_markdown
@@ -5,6 +7,8 @@ from rag_eval_lab.evaluation.runner import (
     ABLATION_INDEXES,
     ABLATION_STRATEGY,
     ROWS,
+    AnswerReport,
+    AnswerRow,
     Report,
     RowResult,
 )
@@ -118,7 +122,7 @@ def test_holm_of_empty_list() -> None:
 def test_compare_covers_every_pair_in_order() -> None:
     main, ablation = _reports()
     comparisons = compare(main, ablation)
-    labels = [pair.label for pair in (*MAIN_PAIRS, *ABLATION_PAIRS)]
+    labels = [pair.label for pair in (*MAIN_PAIRS, *ABLATION_PAIRS) if pair.first != "lead"]
     assert [c.label for c in comparisons] == labels
     assert all(c.p_holm >= c.p_value for c in comparisons)
 
@@ -132,7 +136,9 @@ def test_compare_tests_the_reranker_against_hybrid_linear() -> None:
 def test_compare_skips_pairs_without_scores() -> None:
     main, _ = _reports()
     comparisons = compare(main)
-    assert [c.label for c in comparisons] == [pair.label for pair in MAIN_PAIRS]
+    assert [c.label for c in comparisons] == [
+        pair.label for pair in MAIN_PAIRS if pair.first != "lead"
+    ]
     bare = _report("fixed-256", [RowResult(label, s, 0.5, 0.5, 0.9) for label, s in ROWS])
     assert compare(bare) == []
 
@@ -141,7 +147,7 @@ def test_render_markdown_has_significance_section() -> None:
     main, ablation = _reports()
     markdown = render_markdown(main, ablation)
     assert "## Significance" in markdown
-    assert "| Comparison | Δ nDCG@10 | p | p (Holm) |" in markdown
+    assert "| Comparison | Δ | p | p (Holm) |" in markdown
     assert "| BM25 vs Dense |" in markdown
     assert "10,000 permutations" in markdown
     assert markdown.index("## Chunking ablation") < markdown.index("## Significance")
@@ -151,3 +157,35 @@ def test_render_markdown_has_significance_section() -> None:
 def test_render_markdown_omits_significance_without_scores() -> None:
     bare = _report("fixed-256", [RowResult(label, s, 0.5, 0.5, 0.9) for label, s in ROWS])
     assert "## Significance" not in render_markdown(bare)
+
+
+def _answers() -> AnswerReport:
+    lead = {q: float(i % 2) * 0.5 for i, q in enumerate(QUERIES[:40])}
+    similarity = {q: min(1.0, v + 0.25) for q, v in lead.items()}
+    rows = [
+        AnswerRow("similarity", 0.5, 0.5, 0.6, 0.7, 1.0, similarity),
+        AnswerRow("lead", 0.3, 0.3, 0.3, 0.4, 1.0, lead),
+    ]
+    return AnswerReport(rows, 40, 0.9)
+
+
+def test_compare_tests_the_answer_extractors_on_f1() -> None:
+    main, ablation = _reports()
+    with_answers = replace(main, answers=_answers())
+    comparisons = compare(with_answers, ablation)
+    assert [c.label for c in comparisons] == [pair.label for pair in (*MAIN_PAIRS, *ABLATION_PAIRS)]
+    answer = next(c for c in comparisons if c.label == "Answer: lead vs similarity")
+    answers = _answers()
+    lead, similarity = (row.per_query_f1 for row in reversed(answers.rows))
+    expected = sum(similarity.values()) / 40 - sum(lead.values()) / 40
+    assert answer.delta == pytest.approx(expected)
+    assert answer.p_holm >= answer.p_value
+    assert len(comparisons) == len(compare(main, ablation)) + 1
+
+
+def test_render_markdown_says_which_scores_the_answer_test_uses() -> None:
+    main, ablation = _reports()
+    markdown = render_markdown(replace(main, answers=_answers()), ablation)
+    assert "| Answer: lead vs similarity |" in markdown
+    assert "the answer comparison uses the 40 per-query F1 scores" in markdown
+    assert "across the 8 comparisons" in markdown
