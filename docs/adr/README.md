@@ -13,5 +13,6 @@ Decisions are recorded in the style of Michael Nygard: Status, Context, Decision
 | [0007](0007-chunking-ablation.md) | Chunking ablation on the best strategy | Accepted |
 | [0008](0008-paired-significance-test.md) | Paired randomisation test with Holm adjustment | Accepted |
 | [0009](0009-cross-encoder-reranker.md) | Cross-encoder reranker over the hybrid linear candidates | Accepted |
+| [0010](0010-extractive-answers-from-document-text.md) | Extractive answers from stored document text | Accepted |
 
 See also [architecture.md](../architecture.md) and the measured [results](../results.md).
