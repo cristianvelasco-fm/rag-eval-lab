@@ -9,6 +9,11 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Headless load test of the HTTP API, `python -m rag_eval_lab.bench` (`make bench`): it times
+  `POST /search` per strategy and writes p50, p95, mean, maximum and throughput to
+  `docs/benchmarks.md`, with the hardware declared. On the full SciFact index at concurrency 1
+  the strategies answer in 8 to 33 ms (p50) and the reranker in about 3.6 s. It is run by hand
+  and is not part of the CI gate.
 - `hybrid_linear_rerank` strategy: the top 100 hybrid linear documents rescored by a small
   CPU cross-encoder (`Xenova/ms-marco-MiniLM-L-6-v2` through fastembed, loaded on first use)
   on their best chunk text, available in the API and as the last row of the results table. On
