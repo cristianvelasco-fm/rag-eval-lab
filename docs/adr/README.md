@@ -11,5 +11,6 @@ Decisions are recorded in the style of Michael Nygard: Status, Context, Decision
 | [0005](0005-per-row-ci-gate.md) | Per-row regression gate in CI | Accepted |
 | [0006](0006-bm25-stats-per-profile.md) | BM25 statistics per profile through LIST partitioning | Accepted |
 | [0007](0007-chunking-ablation.md) | Chunking ablation on the best strategy | Accepted |
+| [0008](0008-paired-significance-test.md) | Paired randomisation test with Holm adjustment | Accepted |
 
 See also [architecture.md](../architecture.md) and the measured [results](../results.md).

@@ -7,6 +7,14 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- Paired sign-flip randomisation test over per-query nDCG@10 with a Holm adjustment, and a
+  "Significance" section in `docs/results.md` that reports which differences between
+  neighbouring rows and chunking profiles are real. Result rows now keep their per-query
+  nDCG@10 scores. The section is informational, not part of the CI gate
+  ([ADR-0008](docs/adr/0008-paired-significance-test.md)).
+
 ## [0.2.0] - 2026-12-18
 
 ### Added

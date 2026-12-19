@@ -38,16 +38,29 @@ Hybrid linear α=0.5, the best strategy above, on each chunking profile. Same co
 | `fixed-128` | 128-word windows, 16-word overlap | 0.740 | 0.712 | 0.962 |
 | `sentence-128` | whole sentences packed up to 128 words, no overlap | 0.742 | 0.709 | 0.957 |
 
+### Significance
+
+Paired sign-flip randomisation test over the 300 per-query nDCG@10 scores, 10,000 permutations, fixed seed; p (Holm) is adjusted across the 6 comparisons shown. Δ is the second minus the first; a difference is called significant when p (Holm) < 0.05, a convention, not a finding.
+
+| Comparison | Δ nDCG@10 | p | p (Holm) |
+| --- | --- | --- | --- |
+| ts_rank vs BM25 | +0.311 | 0.0001 | 0.0006 |
+| BM25 vs Dense | +0.028 | 0.0958 | 0.4790 |
+| Dense vs Hybrid RRF | +0.018 | 0.1375 | 0.5499 |
+| Hybrid RRF vs Hybrid linear | +0.007 | 0.3873 | 1.0000 |
+| Chunking: fixed-256 vs fixed-128 | -0.004 | 0.5798 | 1.0000 |
+| Chunking: fixed-256 vs sentence-128 | -0.002 | 0.7490 | 1.0000 |
+
 ### What the numbers say
 
-- Both hybrids beat either of their components, and dense beats BM25: nDCG@10 goes from 0.692 (BM25) to 0.719 (dense) to 0.737 and 0.744 (hybrid). The gaps between neighbouring rows are small (0.01 to 0.03), and no significance test was run, so read the ordering as indicative, not proven.
-- Postgres' built-in `ts_rank` is far behind (0.380). It has no inverse document frequency, term-frequency saturation or length normalisation, so common words weigh as much as rare ones. It is kept as a baseline to show what BM25 buys, not as a contender ([ADR-0003](docs/adr/0003-bm25-with-pg-search.md)).
-- Reciprocal rank fusion (k=60) and min-max linear fusion (weight 0.5, not tuned) differ by 0.007 nDCG@10 and have the same Recall@100. This project does not claim one fusion is better than the other ([ADR-0004](docs/adr/0004-max-aggregation-and-fusion.md)).
+- Hybrid linear (0.744), hybrid RRF (0.737), dense (0.719) and BM25 (0.692) are ordered that way, but after the Holm adjustment none of the three neighbouring gaps among them is distinguishable from noise (p (Holm) 0.48, 0.55 and 1.00). With 300 queries, differences of 0.01 to 0.03 nDCG@10 are not established either way; the ordering of these four is indicative only. Non-neighbouring pairs, such as BM25 against hybrid linear, were not tested.
+- Postgres' built-in `ts_rank` is far behind (0.380), and this is the one difference that is significant (+0.311 for BM25, p (Holm) 0.0006). It has no inverse document frequency, term-frequency saturation or length normalisation, so common words weigh as much as rare ones. It is kept as a baseline to show what BM25 buys, not as a contender ([ADR-0003](docs/adr/0003-bm25-with-pg-search.md)).
+- Reciprocal rank fusion (k=60) and min-max linear fusion (weight 0.5, not tuned) differ by 0.007 nDCG@10 (p 0.39, p (Holm) 1.00) and have the same Recall@100. This project does not claim one fusion is better than the other ([ADR-0004](docs/adr/0004-max-aggregation-and-fusion.md)).
 - Every method retrieves at least 91% of the relevant documents in its top 100 except `ts_rank` (77%), so the headroom for a reranker is in the ordering of the top 10, not in candidate recall.
 
-- Chunking barely moves the result: across the three profiles hybrid linear spans 0.740 to 0.744 nDCG@10 and 0.957 to 0.962 Recall@100, inside the 0.01 gate tolerance, and no significance test was run. SciFact abstracts are short, so most documents give one or two chunks and there is little for a boundary to change; this says nothing about corpora with long documents.
+- Chunking barely moves the result: across the three profiles hybrid linear spans 0.740 to 0.744 nDCG@10 and 0.957 to 0.962 Recall@100, and neither extra profile differs significantly from `fixed-256` (p (Holm) 1.00 for both). That is the absence of a detected difference, not proof of equivalence. SciFact abstracts are short, so most documents give one or two chunks and there is little for a boundary to change; this says nothing about corpora with long documents.
 
-All numbers come from one dataset and one embedding model; the ablation covers one strategy on three chunking profiles.
+All numbers come from one dataset and one embedding model; the ablation covers one strategy on three chunking profiles. The significance tests treat queries as the sampling unit and are not part of the CI gate ([ADR-0008](docs/adr/0008-paired-significance-test.md)).
 
 ## Quickstart
 
@@ -119,6 +132,7 @@ More detail in [docs/architecture.md](docs/architecture.md).
 | [0005](docs/adr/0005-per-row-ci-gate.md) | Per-strategy regression gate in CI |
 | [0006](docs/adr/0006-bm25-stats-per-profile.md) | BM25 statistics per profile through table partitioning |
 | [0007](docs/adr/0007-chunking-ablation.md) | Chunking ablation: two extra profiles, measured on the best strategy only |
+| [0008](docs/adr/0008-paired-significance-test.md) | Paired randomisation test with Holm adjustment for the results table |
 
 The full index is in [docs/adr/README.md](docs/adr/README.md).
 
