@@ -60,7 +60,7 @@ async def offline_client(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[Async
 async def test_ingest_then_search_roundtrip(client: AsyncClient) -> None:
     resp = await client.post("/documents", json={"documents": DOCS})
     assert resp.status_code == 200
-    assert resp.json() == {"ingested": 3, "skipped": 0, "replaced": 0}
+    assert resp.json() == {"ingested": 3, "skipped": 0, "replaced": 0, "backfilled": 0}
 
     resp = await client.post("/search", json={"query": "rockets orbit", "strategy": "bm25"})
     assert resp.status_code == 200
@@ -94,7 +94,7 @@ async def test_search_with_reranker_strategy(client: AsyncClient) -> None:
 async def test_ingest_twice_reports_skipped(client: AsyncClient) -> None:
     await client.post("/documents", json={"documents": DOCS})
     resp = await client.post("/documents", json={"documents": DOCS})
-    assert resp.json() == {"ingested": 0, "skipped": 3, "replaced": 0}
+    assert resp.json() == {"ingested": 0, "skipped": 3, "replaced": 0, "backfilled": 0}
 
 
 async def test_duplicate_ids_is_422(client: AsyncClient) -> None:

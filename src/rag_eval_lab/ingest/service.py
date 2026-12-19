@@ -6,8 +6,9 @@ import json
 from collections import Counter
 from collections.abc import Sequence
 from dataclasses import asdict, dataclass
+from typing import cast
 
-from sqlalchemy import delete, insert, select
+from sqlalchemy import Table, bindparam, delete, insert, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -19,6 +20,8 @@ from rag_eval_lab.db.partitions import ensure_partition
 from rag_eval_lab.embed.base import Embedder
 from rag_eval_lab.ingest.chunking import PROFILES, ChunkingProfile, chunk_document
 
+_DOCUMENTS = cast(Table, DocumentRow.__table__)
+
 
 class UnknownIndexError(ValueError):
     """Raised when an index name has no chunking profile in `PROFILES`."""
@@ -29,6 +32,8 @@ class IngestResult:
     ingested: int
     skipped: int
     replaced: int
+    # Unchanged documents whose stored text was missing and has been filled in; not re-embedded.
+    backfilled: int = 0
 
 
 def content_hash(doc: Document, profile: ChunkingProfile, embedder_name: str) -> str:
@@ -64,7 +69,9 @@ async def ingest(
     Documents are processed in batches of `batch_size`. Each batch looks up the stored
     content hashes of its ids in one query and classifies every document as new, unchanged
     (skipped) or changed (its chunks are deleted and re-inserted). Only new and changed
-    documents are embedded, with a single `embed_passages` call per batch.
+    documents are embedded, with a single `embed_passages` call per batch. An unchanged
+    document stored before the `text` column existed only gets its text filled in
+    (`backfilled`): its chunks and embeddings are kept.
 
     Each batch is written in its own transaction and committed before the next one starts.
     If a run crashes midway, the completed batches stay stored and rerunning the same
@@ -97,24 +104,39 @@ async def ingest(
     for start in range(0, len(docs), batch_size):
         batch = docs[start : start + batch_size]
         rows = await session.execute(
-            select(DocumentRow.doc_id, DocumentRow.content_hash).where(
+            select(DocumentRow.doc_id, DocumentRow.content_hash, DocumentRow.text.is_(None)).where(
                 DocumentRow.index_name == index_name,
                 DocumentRow.doc_id.in_([d.id for d in batch]),
             )
         )
-        stored = {doc_id: digest for doc_id, digest in rows.all()}
+        stored = {doc_id: (digest, no_text) for doc_id, digest, no_text in rows.all()}
 
         pending: list[tuple[Document, str]] = []
         replaced_ids: list[str] = []
+        backfill: list[Document] = []
         for doc in batch:
             digest = content_hash(doc, profile, embedder.name)
             if doc.id not in stored:
                 pending.append((doc, digest))
-            elif stored[doc.id] != digest:
+            elif stored[doc.id][0] != digest:
                 pending.append((doc, digest))
                 replaced_ids.append(doc.id)
+            elif stored[doc.id][1]:
+                backfill.append(doc)
             else:
                 result.skipped += 1
+        if backfill:
+            await session.execute(
+                update(_DOCUMENTS)
+                .where(
+                    _DOCUMENTS.c.index_name == index_name,
+                    _DOCUMENTS.c.doc_id == bindparam("b_doc_id"),
+                )
+                .values(text=bindparam("b_text")),
+                [{"b_doc_id": d.id, "b_text": d.text} for d in backfill],
+            )
+            await session.commit()
+            result.backfilled += len(backfill)
         if not pending:
             continue
 
@@ -132,10 +154,20 @@ async def ingest(
         await session.execute(
             upsert.on_conflict_do_update(
                 index_elements=[DocumentRow.index_name, DocumentRow.doc_id],
-                set_={"title": upsert.excluded.title, "content_hash": upsert.excluded.content_hash},
+                set_={
+                    "title": upsert.excluded.title,
+                    "content_hash": upsert.excluded.content_hash,
+                    "text": upsert.excluded.text,
+                },
             ),
             [
-                {"index_name": index_name, "doc_id": d.id, "title": d.title, "content_hash": h}
+                {
+                    "index_name": index_name,
+                    "doc_id": d.id,
+                    "title": d.title,
+                    "content_hash": h,
+                    "text": d.text,
+                }
                 for d, h in pending
             ],
         )

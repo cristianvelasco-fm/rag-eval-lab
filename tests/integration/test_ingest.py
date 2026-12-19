@@ -2,7 +2,7 @@ from collections.abc import Sequence
 from pathlib import Path
 
 import pytest
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from rag_eval_lab.datasets.beir import Document, load_beir
@@ -134,3 +134,38 @@ async def test_wrong_embedding_dim_raises(db_session: AsyncSession, docs: list[D
     with pytest.raises(ValueError, match="384"):
         await ingest(db_session, INDEX, docs, WrongDimEmbedder())
     assert await _count(db_session, DocumentRow) == 0
+
+
+async def test_ingest_stores_document_text(db_session: AsyncSession, docs: list[Document]) -> None:
+    await ingest(db_session, INDEX, docs, HashEmbedder())
+    rows = await db_session.execute(select(DocumentRow.doc_id, DocumentRow.text))
+    assert dict(rows.all()) == {d.id: d.text for d in docs}
+
+
+async def test_reingest_backfills_text_without_reembedding(
+    db_session: AsyncSession, docs: list[Document]
+) -> None:
+    embedder = CountingEmbedder()
+    await ingest(db_session, INDEX, docs, embedder)
+    target = docs[0]
+    await db_session.execute(
+        update(DocumentRow).where(DocumentRow.doc_id == target.id).values(text=None)
+    )
+    await db_session.commit()
+    ids_before = set(
+        (await db_session.execute(select(Chunk.id).where(Chunk.doc_id == target.id))).scalars()
+    )
+    embedder.calls = embedder.texts = 0
+
+    result = await ingest(db_session, INDEX, docs, embedder)
+
+    assert result == IngestResult(ingested=0, skipped=len(docs) - 1, replaced=0, backfilled=1)
+    assert embedder.calls == 0
+    ids_after = set(
+        (await db_session.execute(select(Chunk.id).where(Chunk.doc_id == target.id))).scalars()
+    )
+    assert ids_after == ids_before
+    stored = (
+        await db_session.execute(select(DocumentRow.text).where(DocumentRow.doc_id == target.id))
+    ).scalar_one()
+    assert stored == target.text

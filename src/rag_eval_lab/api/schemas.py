@@ -29,6 +29,7 @@ class IngestResponse(_Model):
     ingested: int
     skipped: int
     replaced: int
+    backfilled: int
 
 
 class SearchRequest(_Model):

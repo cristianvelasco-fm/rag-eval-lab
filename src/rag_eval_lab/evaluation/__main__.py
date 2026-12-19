@@ -124,7 +124,7 @@ async def _run(args: argparse.Namespace) -> int:
                     result = await ingest(session, index_name, dataset.corpus, embedder)
                     print(
                         f"{index_name}: ingested={result.ingested} skipped={result.skipped} "
-                        f"replaced={result.replaced}"
+                        f"replaced={result.replaced} backfilled={result.backfilled}"
                     )
                 if args.ingest_only:
                     return 0

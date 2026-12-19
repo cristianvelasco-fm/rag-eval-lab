@@ -83,7 +83,10 @@ def create_app(embedder: Embedder | None = None, reranker: Reranker | None = Non
         with _http_errors(body.index):
             result = await ingest(session, body.index, docs, embedder)
         return IngestResponse(
-            ingested=result.ingested, skipped=result.skipped, replaced=result.replaced
+            ingested=result.ingested,
+            skipped=result.skipped,
+            replaced=result.replaced,
+            backfilled=result.backfilled,
         )
 
     @app.post("/search", response_model=SearchResponse)

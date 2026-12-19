@@ -104,7 +104,7 @@ make eval     # evaluate all strategies and the chunking ablation, check the bas
 
 | Endpoint | Description |
 | --- | --- |
-| `POST /documents` | Ingest `{"index": "fixed-256", "documents": [{"id", "title", "text"}]}`, 1 to 500 documents per call. Idempotent by content hash. Returns `ingested`, `skipped`, `replaced`. |
+| `POST /documents` | Ingest `{"index": "fixed-256", "documents": [{"id", "title", "text"}]}`, 1 to 500 documents per call. Idempotent by content hash. Returns `ingested`, `skipped`, `replaced`, `backfilled`. |
 | `POST /search` | `{"query", "index", "strategy", "k"}`. `strategy` is one of `bm25`, `ts_rank`, `dense`, `hybrid_rrf` (default), `hybrid_linear`, `hybrid_linear_rerank` (needs a cross-encoder: the first request loads the model and each request takes seconds on a CPU). `k` is 1 to 100 (default 10). `query` is non-blank, at most 1000 characters. Returns `results` (`doc_id`, `score`, `snippet`), `strategy`, `index`, `took_ms`. |
 | `GET /healthz` | Liveness. Always `200 {"status": "ok"}`. |
 | `GET /readyz` | Readiness: checks the database with a 2 s timeout. `200` when ready, `503` when not. |

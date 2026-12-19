@@ -122,3 +122,43 @@ async def test_migration_preserves_chunks_in_both_directions(
     finally:
         await db_session.rollback()
         await asyncio.to_thread(command.upgrade, alembic_cfg, "head")
+
+
+async def test_documents_has_nullable_text_column(db_session: AsyncSession) -> None:
+    row = await db_session.execute(
+        text(
+            "SELECT data_type, is_nullable FROM information_schema.columns "
+            "WHERE table_name = 'documents' AND column_name = 'text'"
+        )
+    )
+    assert row.one() == ("text", "YES")
+
+
+async def test_document_text_migration_roundtrip_keeps_rows(
+    db_session: AsyncSession, alembic_cfg: Config
+) -> None:
+    await db_session.rollback()
+    await asyncio.to_thread(command.downgrade, alembic_cfg, "0002")
+    try:
+        columns = await db_session.execute(
+            text(
+                "SELECT column_name FROM information_schema.columns WHERE table_name = 'documents'"
+            )
+        )
+        assert "text" not in {name for (name,) in columns}
+        await db_session.execute(
+            text(
+                "INSERT INTO documents (index_name, doc_id, title, content_hash) "
+                "VALUES ('fixed-256', 'd1', 'Title', 'h')"
+            )
+        )
+        await db_session.commit()
+
+        await asyncio.to_thread(command.upgrade, alembic_cfg, "0003")
+        row = await db_session.execute(
+            text("SELECT doc_id, title, content_hash, text FROM documents")
+        )
+        assert row.one() == ("d1", "Title", "h", None)
+    finally:
+        await db_session.rollback()
+        await asyncio.to_thread(command.upgrade, alembic_cfg, "head")

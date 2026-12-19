@@ -51,6 +51,8 @@ class Document(Base):
     doc_id: Mapped[str] = mapped_column(Text, primary_key=True)
     title: Mapped[str] = mapped_column(Text, default="")
     content_hash: Mapped[str] = mapped_column(Text)
+    # Original document text (without the title). Null on rows ingested before migration 0003.
+    text: Mapped[str | None] = mapped_column(Text, nullable=True)
 
 
 class Chunk(Base):

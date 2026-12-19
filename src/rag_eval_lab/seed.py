@@ -59,7 +59,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     except (ChecksumError, OSError, ValueError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
-    print(f"ingested={result.ingested} skipped={result.skipped} replaced={result.replaced}")
+    print(
+        f"ingested={result.ingested} skipped={result.skipped} replaced={result.replaced} "
+        f"backfilled={result.backfilled}"
+    )
     return 0
 
 

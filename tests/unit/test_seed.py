@@ -33,12 +33,12 @@ def test_cli_prints_counts(
 
     async def fake_seed(n: int = 500, *, index_name: str = "fixed-256") -> IngestResult:
         calls.append(n)
-        return IngestResult(ingested=4, skipped=1, replaced=2)
+        return IngestResult(ingested=4, skipped=1, replaced=2, backfilled=3)
 
     monkeypatch.setattr(seed_cli, "seed", fake_seed)
     assert seed_cli.main(["--n", "7"]) == 0
     assert calls == [7]
-    assert capsys.readouterr().out.strip() == "ingested=4 skipped=1 replaced=2"
+    assert capsys.readouterr().out.strip() == "ingested=4 skipped=1 replaced=2 backfilled=3"
 
 
 @pytest.mark.parametrize("error", [ChecksumError("bad sha"), OSError("disk full")])
