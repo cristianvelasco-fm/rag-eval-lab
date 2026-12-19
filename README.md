@@ -60,11 +60,15 @@ Paired sign-flip randomisation test over the 300 per-query nDCG@10 scores, 10,00
 - Reciprocal rank fusion (k=60) and min-max linear fusion (weight 0.5, not tuned) differ by 0.007 nDCG@10 (p 0.39, p (Holm) 1.00) and have the same Recall@100. This project does not claim one fusion is better than the other ([ADR-0004](docs/adr/0004-max-aggregation-and-fusion.md)).
 - Every method retrieves at least 91% of the relevant documents in its top 100 except `ts_rank` (77%), so the headroom for a reranker is in the ordering of the top 10, not in candidate recall.
 - The cross-encoder reranker makes ranking worse here: nDCG@10 falls from 0.744 to 0.687 (-0.057, p (Holm) 0.0007, significant) and MRR@10 from 0.714 to 0.654, below BM25 and dense as well. Recall@100 is unchanged at 0.962 by construction, since it reorders the same 100 documents. This matches the published figure: BEIR (Thakur et al., 2021, Table 2) reports 0.688 nDCG@10 on SciFact for BM25 reranked by a cross-encoder based on the same MiniLM-L-6 model (0.665 for BM25 alone), so about 0.69 looks like this reranker's own ceiling here, which helps a weak first stage but drags down a stronger one; we did not rerun BEIR's setup. A domain mismatch (the model is trained on questions, SciFact queries are claims) is an untested further hypothesis. Other models, the title in the input or interpolating with the hybrid score were not tried, so this says nothing about rerankers in general ([ADR-0009](docs/adr/0009-cross-encoder-reranker.md)).
-- The reranker costs about 3.7 s per query for 100 candidates (two runs: mean 3.8 and 3.7 s, p95 4.5 and 4.4 s) on a CPU of the development machine, which was also short on memory; the full evaluation went from about 48 s to about 19 to 20 min. The timing is saved in the JSON report and is not part of the results page or of the CI gate.
+- The reranker costs about 3.7 s per query for 100 candidates (two runs: mean 3.8 and 3.7 s, p95 4.5 and 4.4 s) on a CPU of the development machine, which was also short on memory; the full evaluation went from about 48 s to about 19 to 20 min. The timing is saved in the JSON report and is not part of the results page or of the CI gate. Over HTTP, on the full index, the same strategy measures a p50 of about 3.6 s ([Latency](#latency)).
 
 - Chunking barely moves the result: across the three profiles hybrid linear spans 0.740 to 0.744 nDCG@10 and 0.957 to 0.962 Recall@100, and neither extra profile differs significantly from `fixed-256` (p (Holm) 1.00 for both). That is the absence of a detected difference, not proof of equivalence. SciFact abstracts are short, so most documents give one or two chunks and there is little for a boundary to change; this says nothing about corpora with long documents.
 
 All numbers come from one dataset and one embedding model; the ablation covers one strategy on three chunking profiles. The significance tests treat queries as the sampling unit and are not part of the CI gate ([ADR-0008](docs/adr/0008-paired-significance-test.md)).
+
+### Latency
+
+A headless load test against the API (`make bench`) times each strategy over HTTP on the full SciFact index. At concurrency 1 the lexical and dense strategies answer in 8 to 33 ms (p50) and hybrid in about 23 ms; `ts_rank` is the slowest of them with a p95 of about 78 ms, and the cross-encoder reranker takes about 3.6 s per query (p50, 30 requests), roughly 150 times hybrid linear. The full tables, the hardware and the method are in [docs/benchmarks.md](docs/benchmarks.md). They come from one desktop CPU with 12 GB of RAM and a single run, so read them as an order of magnitude; they are not part of the CI gate.
 
 ## Quickstart
 
@@ -159,12 +163,12 @@ make test               # full suite against a separate rag_test database (needs
 - **Small chunking ablation.** Three profiles (`fixed-256`, `fixed-128`, `sentence-128`), compared on the best strategy only, with a regex sentence splitter. SciFact abstracts are short, so chunking has little room to matter on this dataset; a fair chunking comparison needs a corpus with long documents.
 - **No answer generation yet.** The pipeline stops at retrieval and reranking. The one reranker tried lowers nDCG@10 on SciFact (see above), so reranking is implemented and measured but not a recommended setting.
 - **One dataset.** The conclusions hold for SciFact and `bge-small`; they are not evidence for other domains or models.
-- **Timings are indicative.** Index and eval durations come from a laptop CPU and are not gated in CI.
+- **Timings are indicative.** Index and eval durations and the latency benchmark come from one desktop CPU with 12 GB of RAM (the benchmark from a single run, with the API served outside Docker) and are not gated in CI, because timings on shared runners are not deterministic.
 - **The seeded stack is small.** `docker compose up` indexes the first 500 SciFact documents, not the full corpus, so queries from the quickstart search a subset.
 
 ## Roadmap
 
-- **v0.2.0:** extractive `/answer` endpoint with a citation evaluation; tracing and load benchmarks.
+- **v0.2.0:** extractive `/answer` endpoint with a citation evaluation; tracing.
 - **v0.3.0:** optional local generator (Ollama); a second dataset.
 
 ## Dataset and licenses
