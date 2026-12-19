@@ -8,6 +8,7 @@ from rag_eval_lab.datasets.beir import load_beir
 from rag_eval_lab.db.models import Chunk
 from rag_eval_lab.embed import HashEmbedder
 from rag_eval_lab.ingest import UnknownIndexError, ingest
+from rag_eval_lab.rerank import OverlapReranker
 from rag_eval_lab.retrieve import (
     Strategy,
     bm25_chunks,
@@ -20,7 +21,15 @@ pytestmark = pytest.mark.integration
 
 INDEX = "fixed-256"
 MINI = Path(__file__).resolve().parents[1] / "fixtures" / "mini_beir"
-STRATEGIES: list[Strategy] = ["bm25", "ts_rank", "dense", "hybrid_rrf", "hybrid_linear"]
+STRATEGIES: list[Strategy] = [
+    "bm25",
+    "ts_rank",
+    "dense",
+    "hybrid_rrf",
+    "hybrid_linear",
+    "hybrid_linear_rerank",
+]
+RERANKER = OverlapReranker()
 NASTY = 'what: (is) "this" AND OR'
 
 
@@ -38,7 +47,7 @@ async def indexed(db_session: AsyncSession, embedder: HashEmbedder) -> AsyncSess
 async def _ids(
     session: AsyncSession, query: str, strategy: Strategy, embedder: HashEmbedder, k: int = 10
 ) -> list[str]:
-    results = await search(session, INDEX, query, strategy, k, embedder)
+    results = await search(session, INDEX, query, strategy, k, embedder, reranker=RERANKER)
     return [r.doc_id for r in results]
 
 
@@ -138,8 +147,12 @@ async def test_unknown_strategy_raises(indexed: AsyncSession, embedder: HashEmbe
 async def test_results_are_deterministic(
     indexed: AsyncSession, embedder: HashEmbedder, strategy: Strategy
 ) -> None:
-    first = await search(indexed, INDEX, "watering tomatoes plants", strategy, 5, embedder)
-    second = await search(indexed, INDEX, "watering tomatoes plants", strategy, 5, embedder)
+    first = await search(
+        indexed, INDEX, "watering tomatoes plants", strategy, 5, embedder, reranker=RERANKER
+    )
+    second = await search(
+        indexed, INDEX, "watering tomatoes plants", strategy, 5, embedder, reranker=RERANKER
+    )
     assert first
     assert first == second
 
@@ -148,7 +161,7 @@ async def test_special_characters_are_plain_text(
     indexed: AsyncSession, embedder: HashEmbedder
 ) -> None:
     for strategy in STRATEGIES:
-        await search(indexed, INDEX, NASTY, strategy, 5, embedder)
+        await search(indexed, INDEX, NASTY, strategy, 5, embedder, reranker=RERANKER)
     # Every word of NASTY is a stopword, so the lexical retrievers find nothing.
     assert await _ids(indexed, NASTY, "bm25", embedder) == []
     assert await _ids(indexed, NASTY, "ts_rank", embedder) == []
@@ -160,7 +173,30 @@ async def test_special_characters_are_plain_text(
 
 
 async def test_snippet_is_text_of_best_chunk(indexed: AsyncSession, embedder: HashEmbedder) -> None:
-    for strategy in ("bm25", "ts_rank", "dense", "hybrid_rrf", "hybrid_linear"):
-        results = await search(indexed, INDEX, "compost", strategy, 1, embedder)
+    for strategy in STRATEGIES:
+        results = await search(indexed, INDEX, "compost", strategy, 1, embedder, reranker=RERANKER)
         assert results[0].doc_id == "d2"
         assert "compost" in results[0].snippet.lower()
+
+
+async def test_rerank_strategy_needs_a_reranker(
+    indexed: AsyncSession, embedder: HashEmbedder
+) -> None:
+    with pytest.raises(ValueError, match="needs a reranker"):
+        await search(indexed, INDEX, "tomatoes", "hybrid_linear_rerank", 5, embedder)
+
+
+async def test_rerank_reorders_the_hybrid_linear_candidates(
+    indexed: AsyncSession, embedder: HashEmbedder
+) -> None:
+    query = "watering tomatoes plants"
+    hybrid = await search(indexed, INDEX, query, "hybrid_linear", 100, embedder)
+    reranked = await search(
+        indexed, INDEX, query, "hybrid_linear_rerank", 100, embedder, reranker=RERANKER
+    )
+    # Same candidate set, ordered by the reranker score computed on the best chunk text.
+    assert {r.doc_id for r in reranked} == {r.doc_id for r in hybrid}
+    assert [r.score for r in reranked] == sorted((r.score for r in reranked), reverse=True)
+    snippets = {r.doc_id: r.snippet for r in hybrid}
+    for r in reranked:
+        assert r.score == RERANKER.rerank(query, [snippets[r.doc_id]])[0]
