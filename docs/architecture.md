@@ -38,6 +38,13 @@ flowchart LR
     hnsw --> dense
     gin --> lex_ts
     bm25 --> lex_bm25
+
+    subgraph answer["Answer"]
+        results --> load["Read documents.text of the top k_docs"]
+        load --> extract["Extractor: similarity or lead"]
+        extract --> cited["Sentences with citations (doc_id, start, end)"]
+    end
+    store --- load
 ```
 
 A request names one strategy: `bm25`, `ts_rank`, `dense`, `hybrid_rrf`, `hybrid_linear` or
@@ -47,9 +54,17 @@ each (query, best chunk text) pair with a small cross-encoder and reorders them 
 ([ADR-0009](adr/0009-cross-encoder-reranker.md)). It reorders the same 100 documents, so its
 recall is that of `hybrid_linear`; the cost is the extra scoring time per query.
 
+`POST /answer` runs the chosen strategy, reads the stored text of the top `k_docs` documents
+and lets an extractor pick up to `max_sentences` of their sentences. The `similarity`
+extractor scores each sentence by the cosine between its embedding and the query embedding;
+`lead` takes the first sentences of the best documents. Every sentence becomes a citation
+whose offsets index the document text, so it can be verified by slicing that text
+([ADR-0010](adr/0010-extractive-answers-from-document-text.md)).
+
 Ingestion is idempotent: a document is keyed by a content hash covering its
 title, text, chunking profile and embedder name, so unchanged documents are skipped and
-changed ones are re-chunked and re-embedded.
+changed ones are re-chunked and re-embedded. A document with the same hash whose stored
+text is missing (an index made before migration `0003`) only has its text filled in.
 
 A chunking profile is a named index. `fixed-256` (256-word windows, 32 words of overlap) is
 the main one; `fixed-128` (128 words, 16 overlap) and `sentence-128` (whole sentences packed
@@ -90,7 +105,9 @@ download it again.
 | Component | Path | Responsibility |
 |-----------|------|----------------|
 | Dataset loader | `src/rag_eval_lab/datasets/beir.py` | Download with pinned sha256, read corpus, queries and qrels |
-| Chunking | `src/rag_eval_lab/ingest/chunking.py` | Profiles `fixed-256`, `fixed-128` (word windows) and `sentence-128` (packed sentences, regex splitter) |
+| Rationales | `src/rag_eval_lab/datasets/scifact_rationales.py` | Original SciFact sentence boundaries aligned with the BEIR text, and the evidence of each query |
+| Chunking | `src/rag_eval_lab/ingest/chunking.py` | Profiles `fixed-256`, `fixed-128` (word windows) and `sentence-128` (packed sentences, regex splitter); `sentence_spans` gives sentence offsets |
+| Answers | `src/rag_eval_lab/answer/` | `Extractor` protocol, `similarity` and `lead` extractors, the `answer` service |
 | Ingestion | `src/rag_eval_lab/ingest/service.py` | Idempotent, batched, keyed by content hash |
 | Rerankers | `src/rag_eval_lab/rerank/` | `Reranker` protocol, fastembed cross-encoder (loaded on first use), token-overlap backend for tests |
 | Embedders | `src/rag_eval_lab/embed/` | `Embedder` protocol, fastembed backend, hashing backend for tests |
@@ -98,14 +115,14 @@ download it again.
 | Dense retrieval | `src/rag_eval_lab/retrieve/dense.py` | pgvector HNSW, cosine |
 | Fusion | `src/rag_eval_lab/retrieve/fusion.py` | Max aggregation, RRF, linear fusion |
 | Search | `src/rag_eval_lab/retrieve/search.py` | One entry point over all strategies |
-| API | `src/rag_eval_lab/api/` | `POST /documents`, `POST /search`, `GET /healthz`, `GET /readyz` |
+| API | `src/rag_eval_lab/api/` | `POST /documents`, `POST /search`, `POST /answer`, `GET /healthz`, `GET /readyz` |
 | Evaluation | `src/rag_eval_lab/evaluation/` | Metrics, runner, report, baseline gate, chunking ablation, significance tests, reranker latency |
 | Seed | `src/rag_eval_lab/seed.py` | Demo corpus for the compose stack |
-| Migrations | `migrations/versions/0001_initial.py` | Schema and indexes |
+| Migrations | `migrations/versions/` | Schema and indexes (`0001`), chunk partitions (`0002`), document text (`0003`) |
 
 ## Data model
 
-Defined in `migrations/versions/0001_initial.py`; `0002_partition_chunks.py` partitions `chunks`. Extensions: `vector` and `pg_search`.
+Defined in `migrations/versions/0001_initial.py`; `0002_partition_chunks.py` partitions `chunks` and `0003_document_text.py` adds `documents.text`. Extensions: `vector` and `pg_search`.
 
 `documents`
 
@@ -115,6 +132,7 @@ Defined in `migrations/versions/0001_initial.py`; `0002_partition_chunks.py` par
 | `doc_id` | text | Part of the primary key |
 | `title` | text | Defaults to empty |
 | `content_hash` | text | SHA-256 used for idempotent ingestion |
+| `text` | text, nullable | Original document text without the title; null until an index made before migration `0003` is re-ingested |
 
 `chunks`
 

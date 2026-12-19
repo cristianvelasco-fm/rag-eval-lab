@@ -7,6 +7,28 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- `POST /answer`: an extractive answer made of sentences of the top retrieved documents, each
+  followed by a `[n]` marker and backed by a citation with its document id and character
+  offsets into that document's text. The `similarity` extractor (default) ranks sentences by
+  the cosine of their embeddings with the query; `lead` takes the first sentences and is the
+  baseline. A search with no hits returns an empty answer, and an index without stored text
+  returns `409` ([ADR-0010](docs/adr/0010-extractive-answers-from-document-text.md)).
+- Migration `0003` adds `documents.text`, and ingestion stores the original document text.
+  Re-ingesting an existing index fills it without re-embedding; the result and the
+  `POST /documents` response report it as `backfilled`.
+- `sentence_spans` in `rag_eval_lab.ingest.chunking`: sentence boundaries as character
+  offsets, now the base of `split_sentences` (the chunks are unchanged).
+- Download and loading of the sentence boundaries and evidence of the original SciFact
+  corpus (`rag_eval_lab.datasets.scifact_rationales`), verified by sha256 like BEIR and never
+  versioned. Every sentence aligns with the BEIR text of its document.
+
+### Changed
+
+- `rag_eval_lab.datasets.beir` can extract `.tar.gz` archives and exposes the qrels and query
+  metadata readers.
+
 ## [0.3.0] - 2026-12-19
 
 ### Added

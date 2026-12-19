@@ -100,16 +100,61 @@ make eval     # evaluate all strategies and the chunking ablation, check the bas
 
 `make eval` exits non-zero if any strategy's nDCG@10 falls below its baseline minus 0.01 ([ADR-0005](docs/adr/0005-per-row-ci-gate.md)). The timings above are from one machine; they will vary with your CPU.
 
+## Answers
+
+`POST /answer` retrieves documents with the chosen strategy and answers with sentences taken from them. Nothing is generated: each sentence is quoted from a retrieved document and carries a citation with the document id and the character offsets of the sentence in that document's text. The output below comes from the API served against the full SciFact index with the real embedder (`k_docs` 5 and `max_sentences` 3 are the defaults; the query is written for this example, it is not from the SciFact test set).
+
+```bash
+curl -s localhost:8000/answer -H 'content-type: application/json' \
+  -d '{"query": "Aspirin reduces the risk of colorectal cancer.", "k_docs": 5, "max_sentences": 3}'
+```
+
+```json
+{
+  "answer": "BACKGROUND Observational studies report reduced colorectal cancer in regular aspirin consumers. [1] BACKGROUND Experimental studies in animals and observational studies in humans suggest that regular aspirin use may decrease the risk of colorectal adenomas, the precursors to most colorectal cancers. [2] CONCLUSIONS Daily use of aspirin is associated with a significant reduction in the incidence of colorectal adenomas in patients with previous colorectal cancer. [3]",
+  "citations": [
+    {
+      "n": 1,
+      "doc_id": "15648443",
+      "start": 0,
+      "end": 95,
+      "text": "BACKGROUND Observational studies report reduced colorectal cancer in regular aspirin consumers."
+    },
+    {
+      "n": 2,
+      "doc_id": "39903312",
+      "start": 0,
+      "end": 200,
+      "text": "BACKGROUND Experimental studies in animals and observational studies in humans suggest that regular aspirin use may decrease the risk of colorectal adenomas, the precursors to most colorectal cancers."
+    },
+    {
+      "n": 3,
+      "doc_id": "39903312",
+      "start": 1754,
+      "end": 1914,
+      "text": "CONCLUSIONS Daily use of aspirin is associated with a significant reduction in the incidence of colorectal adenomas in patients with previous colorectal cancer."
+    }
+  ],
+  "strategy": "hybrid_linear",
+  "index": "fixed-256",
+  "extractor": "similarity",
+  "took_ms": 620.6763999944087
+}
+```
+
+The `similarity` extractor (default) picks the sentences whose embedding is closest to the query, and `lead` takes the first sentences of the best documents as a baseline. The sentences are shown in the order of document rank and position, and a sentence that appears in two documents is quoted once. The offsets index the text stored in `documents.text`, so `text[start:end]` is the cited sentence. An index built before this field existed answers `409` until it is re-ingested (`make index`), which fills the text without embedding anything again ([ADR-0010](docs/adr/0010-extractive-answers-from-document-text.md)).
+
 ## API
 
 | Endpoint | Description |
 | --- | --- |
 | `POST /documents` | Ingest `{"index": "fixed-256", "documents": [{"id", "title", "text"}]}`, 1 to 500 documents per call. Idempotent by content hash. Returns `ingested`, `skipped`, `replaced`, `backfilled`. |
 | `POST /search` | `{"query", "index", "strategy", "k"}`. `strategy` is one of `bm25`, `ts_rank`, `dense`, `hybrid_rrf` (default), `hybrid_linear`, `hybrid_linear_rerank` (needs a cross-encoder: the first request loads the model and each request takes seconds on a CPU). `k` is 1 to 100 (default 10). `query` is non-blank, at most 1000 characters. Returns `results` (`doc_id`, `score`, `snippet`), `strategy`, `index`, `took_ms`. |
+| `POST /answer` | `{"query", "index", "strategy", "k_docs", "max_sentences", "extractor"}`. `strategy` is as in `/search` (default `hybrid_linear`), `k_docs` is 1 to 20 (default 5), `max_sentences` 1 to 10 (default 3) and `extractor` is `similarity` (default) or `lead`. Returns `answer`, `citations` (`n`, `doc_id`, `start`, `end`, `text`), `strategy`, `index`, `extractor`, `took_ms`. A query with no hits returns an empty answer with `200`. |
 | `GET /healthz` | Liveness. Always `200 {"status": "ok"}`. |
 | `GET /readyz` | Readiness: checks the database with a 2 s timeout. `200` when ready, `503` when not. |
 
-Errors: `404` for an unknown index, `422` for invalid input (unknown strategy, blank query, `k` out of range, unknown fields), `503` from `/readyz` when the database is unreachable. Interactive documentation is served by FastAPI at `/docs`.
+Errors: `404` for an unknown index, `409` from `/answer` when a retrieved document has no stored text (re-ingest the index), `422` for invalid input (unknown strategy, blank query, `k` out of range, unknown fields), `503` from `/readyz` when the database is unreachable. Interactive documentation is served by FastAPI at `/docs`.
 
 ## Architecture
 
@@ -143,6 +188,7 @@ More detail in [docs/architecture.md](docs/architecture.md).
 | [0007](docs/adr/0007-chunking-ablation.md) | Chunking ablation: two extra profiles, measured on the best strategy only |
 | [0008](docs/adr/0008-paired-significance-test.md) | Paired randomisation test with Holm adjustment for the results table |
 | [0009](docs/adr/0009-cross-encoder-reranker.md) | Small CPU cross-encoder over the hybrid linear top 100; latency kept out of the gate |
+| [0010](docs/adr/0010-extractive-answers-from-document-text.md) | Extractive answers quoted from the stored document text, with verifiable citations |
 
 The full index is in [docs/adr/README.md](docs/adr/README.md).
 
@@ -161,7 +207,7 @@ make test               # full suite against a separate rag_test database (needs
 ## Known limitations
 
 - **Small chunking ablation.** Three profiles (`fixed-256`, `fixed-128`, `sentence-128`), compared on the best strategy only, with a regex sentence splitter. SciFact abstracts are short, so chunking has little room to matter on this dataset; a fair chunking comparison needs a corpus with long documents.
-- **No answer generation yet.** The pipeline stops at retrieval and reranking. The one reranker tried lowers nDCG@10 on SciFact (see above), so reranking is implemented and measured but not a recommended setting.
+- **Answers are extractive and not yet evaluated.** `POST /answer` quotes sentences of the retrieved documents with a regex sentence splitter; it does not generate text, and this release does not yet measure how well the sentences match the evidence annotated in SciFact. The one reranker tried lowers nDCG@10 on SciFact (see above), so reranking is implemented and measured but not a recommended setting.
 - **One dataset.** The conclusions hold for SciFact and `bge-small`; they are not evidence for other domains or models.
 - **Timings are indicative.** Index and eval durations and the latency benchmark come from one desktop CPU with 12 GB of RAM (the benchmark from a single run, with the API served outside Docker) and are not gated in CI, because timings on shared runners are not deterministic.
 - **The seeded stack is small.** `docker compose up` indexes the first 500 SciFact documents, not the full corpus, so queries from the quickstart search a subset.
