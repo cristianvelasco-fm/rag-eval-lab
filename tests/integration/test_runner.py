@@ -55,6 +55,11 @@ async def test_evaluate_mini_dataset_produces_all_rows(
     assert report.pg_search_version
     assert report.embedder == embedder.name
     assert report.timestamp.endswith("Z")
+    for row in report.rows:
+        assert set(row.per_query_ndcg_at_10) == set(dataset.qrels)
+        assert row.ndcg_at_10 == pytest.approx(
+            sum(row.per_query_ndcg_at_10.values()) / report.n_queries
+        )
 
 
 async def test_evaluate_can_score_a_subset_of_strategies(
@@ -143,12 +148,16 @@ def test_cli_update_baseline_then_check_passes(
         assert f"{name}: ingested=" in out
     assert "## Chunking ablation" in out
     assert "## Chunking ablation" in results.read_text(encoding="utf-8")
+    assert "## Significance" in out
+    assert "## Significance" in results.read_text(encoding="utf-8")
     data = json.loads(baseline.read_text(encoding="utf-8"))
     assert set(data["rows"]) == {s for _, s in ROWS}
     assert set(data["ablation"]) == set(ABLATION_INDEXES)
     reports = list((tmp_path / "reports").glob("*-mini_beir.json"))
     assert len(reports) == 1
     assert ":" not in reports[0].name
+    saved = json.loads(reports[0].read_text("utf-8"))
+    assert all(row["per_query_ndcg_at_10"] for row in saved["rows"])
     for name in ABLATION_INDEXES:
         extra = list((tmp_path / "reports").glob(f"*-mini_beir-{name}.json"))
         assert len(extra) == 1
