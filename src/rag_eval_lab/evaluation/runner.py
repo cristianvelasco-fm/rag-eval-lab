@@ -1,5 +1,6 @@
 """Evaluation runner: scores every retrieval strategy on a BEIR dataset."""
 
+import asyncio
 import subprocess
 import time
 from collections.abc import Sequence
@@ -7,6 +8,7 @@ from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from typing import Any
 
+import numpy as np
 from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -15,6 +17,7 @@ from rag_eval_lab.db.models import Chunk as ChunkRow
 from rag_eval_lab.embed.base import Embedder
 from rag_eval_lab.evaluation.metrics import mean, mrr_at_k, ndcg_at_k, recall_at_k
 from rag_eval_lab.ingest import PROFILES, UnknownIndexError, chunk_document
+from rag_eval_lab.rerank.base import Reranker
 from rag_eval_lab.retrieve.search import Strategy, search
 
 ROWS: list[tuple[str, Strategy]] = [
@@ -23,6 +26,7 @@ ROWS: list[tuple[str, Strategy]] = [
     ("Dense (bge-small)", "dense"),
     ("Hybrid RRF", "hybrid_rrf"),
     ("Hybrid linear α=0.5", "hybrid_linear"),  # noqa: RUF001
+    ("Hybrid linear + reranker (MiniLM-L6)", "hybrid_linear_rerank"),
 ]
 
 # The ablation scores one strategy (the best one in v0.1.0) on each extra chunking profile.
@@ -48,6 +52,16 @@ class RowResult:
 
 
 @dataclass(frozen=True)
+class LatencyStats:
+    """Wall time of the cross-encoder step per query, in milliseconds."""
+
+    mean_ms: float
+    p50_ms: float
+    p95_ms: float
+    n_queries: int
+
+
+@dataclass(frozen=True)
 class Report:
     dataset: str
     index_name: str
@@ -58,6 +72,9 @@ class Report:
     git_commit: str | None
     timestamp: str
     duration_s: float
+    # Set only when a reranked strategy was scored. Never part of the regression gate.
+    reranker: str | None = None
+    rerank_latency: LatencyStats | None = None
 
     def to_dict(self) -> dict[str, Any]:
         """JSON-serialisable representation."""
@@ -77,6 +94,30 @@ def _git_commit() -> str | None:
     except (OSError, subprocess.SubprocessError):
         return None
     return done.stdout.strip() or None
+
+
+class _TimedReranker:
+    """Wraps a reranker and records the wall time of each `rerank` call."""
+
+    def __init__(self, inner: Reranker) -> None:
+        self._inner = inner
+        self.name = inner.name
+        self.durations_ms: list[float] = []
+
+    def rerank(self, query: str, texts: Sequence[str]) -> list[float]:
+        started = time.perf_counter()
+        scores = self._inner.rerank(query, texts)
+        self.durations_ms.append((time.perf_counter() - started) * 1000)
+        return scores
+
+
+def _latency_stats(durations_ms: Sequence[float]) -> LatencyStats:
+    return LatencyStats(
+        mean_ms=float(np.mean(durations_ms)),
+        p50_ms=float(np.percentile(durations_ms, 50)),
+        p95_ms=float(np.percentile(durations_ms, 95)),
+        n_queries=len(durations_ms),
+    )
 
 
 async def _check_index_complete(
@@ -104,13 +145,16 @@ async def evaluate(
     dataset: BeirDataset,
     index_name: str,
     embedder: Embedder,
+    reranker: Reranker,
     dataset_name: str = "scifact",
     strategies: Sequence[tuple[str, Strategy]] | None = None,
 ) -> Report:
     """Score the `strategies` (default: every row in `ROWS`) over the queries of `dataset`.
 
     Queries are processed in id order so runs are deterministic. Each metric is the mean
-    over the queries that have qrels, and the per-query nDCG@10 is kept on each row.
+    over the queries that have qrels, and the per-query nDCG@10 is kept on each row. When a
+    reranked strategy is scored, the wall time of the `reranker` calls is summarised in
+    `Report.rerank_latency`, after one untimed call that loads the model.
 
     Raises:
         IndexIncompleteError: if the index does not hold every corpus document.
@@ -120,14 +164,24 @@ async def evaluate(
     await _check_index_complete(session, index_name, dataset)
 
     query_ids = sorted(qid for qid in dataset.queries if qid in dataset.qrels)
+    selected = ROWS if strategies is None else strategies
+    timed = _TimedReranker(reranker)
+    if any(strategy == "hybrid_linear_rerank" for _, strategy in selected):
+        await asyncio.to_thread(reranker.rerank, "warm up", ["warm up"])  # loads a lazy model
     rows: list[RowResult] = []
-    for label, strategy in ROWS if strategies is None else strategies:
+    for label, strategy in selected:
         ndcg: dict[str, float] = {}
         mrr: list[float] = []
         recall: list[float] = []
         for query_id in query_ids:
             results = await search(
-                session, index_name, dataset.queries[query_id], strategy, TOP_K, embedder
+                session,
+                index_name,
+                dataset.queries[query_id],
+                strategy,
+                TOP_K,
+                embedder,
+                reranker=timed,
             )
             ranking = [r.doc_id for r in results]
             qrels = dataset.qrels[query_id]
@@ -149,6 +203,8 @@ async def evaluate(
         git_commit=_git_commit(),
         timestamp=datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
         duration_s=time.perf_counter() - started,
+        reranker=reranker.name if timed.durations_ms else None,
+        rerank_latency=_latency_stats(timed.durations_ms) if timed.durations_ms else None,
     )
 
 

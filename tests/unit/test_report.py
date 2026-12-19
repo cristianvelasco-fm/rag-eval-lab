@@ -13,6 +13,7 @@ from rag_eval_lab.evaluation.runner import (
     ABLATION_INDEXES,
     ABLATION_STRATEGY,
     ROWS,
+    LatencyStats,
     Report,
     RowResult,
     check_ablation_regression,
@@ -94,6 +95,21 @@ def test_render_markdown_has_rows_and_attribution() -> None:
     assert "2026-01-02T03:04:05Z" in markdown
 
 
+def test_render_markdown_names_the_reranker_but_not_its_latency() -> None:
+    plain = render_markdown(_report())
+    assert "cross-encoder" not in plain
+    markdown = render_markdown(
+        replace(
+            _report(),
+            reranker="ms-marco@fastembed-0.10.0",
+            rerank_latency=LatencyStats(12.3, 11.0, 20.0, 300),
+        )
+    )
+    assert "cross-encoder `ms-marco@fastembed-0.10.0`" in markdown
+    assert "12.3" not in markdown
+    assert baseline_from_report(replace(_report(), reranker="r"))["reranker"] == "r"
+
+
 def test_render_markdown_describes_main_chunking_without_ablation() -> None:
     markdown = render_markdown(_report())
     assert "index `fixed-256` (256-word windows, 32-word overlap)" in markdown
@@ -129,6 +145,7 @@ def test_baseline_from_report_rounds_and_keys_by_strategy() -> None:
         "dataset": "scifact",
         "index": "fixed-256",
         "embedder": "hash-384",
+        "reranker": None,
         "metric": "ndcg@10",
         "tolerance": 0.01,
         "rows": {strategy: 0.6667 for _, strategy in ROWS},

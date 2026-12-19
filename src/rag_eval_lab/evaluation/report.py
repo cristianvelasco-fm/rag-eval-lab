@@ -14,6 +14,17 @@ def _chunking(index_name: str) -> str:
     return profile.describe() if profile else "unknown profile"
 
 
+def _reranker_note(report: Report) -> str:
+    if report.reranker is None:
+        return ""
+    return (
+        f" The reranked row rescores the top 100 hybrid linear documents with the cross-encoder "
+        f"`{report.reranker}`, using each document's best chunk; it reorders the same 100 "
+        "documents, so its Recall@100 equals the hybrid linear row. Latency is not part of "
+        "this page."
+    )
+
+
 def _ablation_section(report: Report, ablation: Sequence[Report]) -> list[str]:
     """Table of the ablation strategy on the main index and on every ablation index."""
     entries = [(report.index_name, row) for row in report.rows if row.strategy == ABLATION_STRATEGY]
@@ -79,7 +90,7 @@ def render_markdown(report: Report, ablation: Sequence[Report] = ()) -> str:
         f"({_chunking(report.index_name)}), embedding model `{report.embedder}`, "
         f"pg_search {report.pg_search_version}. Each method retrieves the top 100 chunks; a "
         "document's score is the maximum over its chunks. Hybrid RRF uses k=60; hybrid linear "
-        "uses min-max normalisation with weight 0.5 on the dense score.",
+        "uses min-max normalisation with weight 0.5 on the dense score." + _reranker_note(report),
         "",
         "| Strategy | nDCG@10 | MRR@10 | Recall@100 |",
         "| --- | --- | --- | --- |",
@@ -123,6 +134,7 @@ def baseline_from_report(report: Report, ablation: Sequence[Report] = ()) -> dic
         "dataset": report.dataset,
         "index": report.index_name,
         "embedder": report.embedder,
+        "reranker": report.reranker,
         "metric": "ndcg@10",
         "tolerance": TOLERANCE,
         "rows": {row.strategy: round(row.ndcg_at_10, 4) for row in report.rows},

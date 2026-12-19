@@ -42,6 +42,7 @@ MAIN_PAIRS: tuple[Pair, ...] = (
     Pair("BM25 vs Dense", "bm25", "dense"),
     Pair("Dense vs Hybrid RRF", "dense", "hybrid_rrf"),
     Pair("Hybrid RRF vs Hybrid linear", "hybrid_rrf", "hybrid_linear"),
+    Pair("Hybrid linear vs + reranker", "hybrid_linear", "hybrid_linear_rerank"),
 )
 
 # Chunking profiles (index names) compared on `ABLATION_STRATEGY`.

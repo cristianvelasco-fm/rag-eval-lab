@@ -29,6 +29,7 @@ from rag_eval_lab.evaluation.runner import (
     evaluate,
 )
 from rag_eval_lab.ingest import UnknownIndexError, ingest
+from rag_eval_lab.rerank import make_reranker
 from rag_eval_lab.settings import get_settings
 
 DEFAULT_RESULTS = Path("docs/results.md")
@@ -97,6 +98,7 @@ def _read_baseline(path: Path, report: Report) -> tuple[dict[str, float], dict[s
         ("dataset", report.dataset),
         ("index", report.index_name),
         ("embedder", report.embedder),
+        ("reranker", report.reranker),
     ):
         if data.get(key) != actual:
             raise BaselineError(
@@ -112,6 +114,7 @@ async def _run(args: argparse.Namespace) -> int:
     dataset_name, dataset = _load_dataset(args)
     settings = get_settings()
     embedder = make_embedder(settings)
+    reranker = make_reranker(settings)
     ablation_indexes = _ablation_indexes(args)
     engine = make_engine(settings.database_url)
     try:
@@ -125,13 +128,14 @@ async def _run(args: argparse.Namespace) -> int:
                     )
                 if args.ingest_only:
                     return 0
-            report = await evaluate(session, dataset, args.index, embedder, dataset_name)
+            report = await evaluate(session, dataset, args.index, embedder, reranker, dataset_name)
             ablation = [
                 await evaluate(
                     session,
                     dataset,
                     index_name,
                     embedder,
+                    reranker,
                     dataset_name,
                     strategies=[row for row in ROWS if row[1] == ABLATION_STRATEGY],
                 )

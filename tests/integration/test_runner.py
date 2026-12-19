@@ -21,11 +21,13 @@ from rag_eval_lab.evaluation.runner import (
     evaluate,
 )
 from rag_eval_lab.ingest import ingest
+from rag_eval_lab.rerank import OverlapReranker
 from rag_eval_lab.settings import get_settings
 
 pytestmark = pytest.mark.integration
 
 INDEX = "fixed-256"
+RERANKER = OverlapReranker()
 MINI = Path(__file__).resolve().parents[1] / "fixtures" / "mini_beir"
 
 
@@ -44,7 +46,7 @@ async def test_evaluate_mini_dataset_produces_all_rows(
     indexed: AsyncSession, dataset: BeirDataset
 ) -> None:
     embedder = HashEmbedder()
-    report = await evaluate(indexed, dataset, INDEX, embedder, "mini_beir")
+    report = await evaluate(indexed, dataset, INDEX, embedder, RERANKER, "mini_beir")
     assert [(r.label, r.strategy) for r in report.rows] == ROWS
     for row in report.rows:
         for value in (row.ndcg_at_10, row.mrr_at_10, row.recall_at_100):
@@ -55,6 +57,19 @@ async def test_evaluate_mini_dataset_produces_all_rows(
     assert report.pg_search_version
     assert report.embedder == embedder.name
     assert report.timestamp.endswith("Z")
+    assert report.rows[-1].strategy == "hybrid_linear_rerank"
+    assert report.reranker == RERANKER.name
+    latency = report.rerank_latency
+    assert latency is not None
+    assert latency.n_queries == len(dataset.qrels)
+    assert 0.0 <= latency.p50_ms <= latency.p95_ms
+    assert latency.mean_ms >= 0.0
+    # Reranking reorders the hybrid linear candidates, so the recall cannot change.
+    by_strategy = {r.strategy: r for r in report.rows}
+    assert (
+        by_strategy["hybrid_linear_rerank"].recall_at_100
+        == by_strategy["hybrid_linear"].recall_at_100
+    )
     for row in report.rows:
         assert set(row.per_query_ndcg_at_10) == set(dataset.qrels)
         assert row.ndcg_at_10 == pytest.approx(
@@ -66,10 +81,12 @@ async def test_evaluate_can_score_a_subset_of_strategies(
     indexed: AsyncSession, dataset: BeirDataset
 ) -> None:
     subset = [row for row in ROWS if row[1] == ABLATION_STRATEGY]
-    report = await evaluate(indexed, dataset, INDEX, HashEmbedder(), strategies=subset)
-    full = await evaluate(indexed, dataset, INDEX, HashEmbedder())
+    report = await evaluate(indexed, dataset, INDEX, HashEmbedder(), RERANKER, strategies=subset)
+    full = await evaluate(indexed, dataset, INDEX, HashEmbedder(), RERANKER)
     assert [r.strategy for r in report.rows] == [ABLATION_STRATEGY]
     assert report.rows[0] in full.rows
+    assert report.reranker is None
+    assert report.rerank_latency is None
 
 
 @pytest.mark.parametrize("index_name", ABLATION_INDEXES)
@@ -78,15 +95,17 @@ async def test_evaluate_ablation_index_on_mini_dataset(
 ) -> None:
     await ingest(db_session, index_name, dataset.corpus, HashEmbedder())
     subset = [row for row in ROWS if row[1] == ABLATION_STRATEGY]
-    report = await evaluate(db_session, dataset, index_name, HashEmbedder(), strategies=subset)
+    report = await evaluate(
+        db_session, dataset, index_name, HashEmbedder(), RERANKER, strategies=subset
+    )
     assert report.index_name == index_name
     assert len(report.rows) == 1
     assert 0.0 <= report.rows[0].ndcg_at_10 <= 1.0
 
 
 async def test_evaluate_is_deterministic(indexed: AsyncSession, dataset: BeirDataset) -> None:
-    first = await evaluate(indexed, dataset, INDEX, HashEmbedder())
-    second = await evaluate(indexed, dataset, INDEX, HashEmbedder())
+    first = await evaluate(indexed, dataset, INDEX, HashEmbedder(), RERANKER)
+    second = await evaluate(indexed, dataset, INDEX, HashEmbedder(), RERANKER)
     assert first.rows == second.rows
 
 
@@ -95,7 +114,7 @@ async def test_evaluate_raises_when_index_incomplete(
 ) -> None:
     await ingest(db_session, INDEX, dataset.corpus[:2], HashEmbedder())
     with pytest.raises(IndexIncompleteError, match="make index"):
-        await evaluate(db_session, dataset, INDEX, HashEmbedder())
+        await evaluate(db_session, dataset, INDEX, HashEmbedder(), RERANKER)
 
 
 # The CLI runs its own event loop through `asyncio.run`, so these tests are synchronous and
@@ -158,6 +177,9 @@ def test_cli_update_baseline_then_check_passes(
     assert ":" not in reports[0].name
     saved = json.loads(reports[0].read_text("utf-8"))
     assert all(row["per_query_ndcg_at_10"] for row in saved["rows"])
+    assert saved["reranker"] == "token-overlap"
+    assert set(saved["rerank_latency"]) == {"mean_ms", "p50_ms", "p95_ms", "n_queries"}
+    assert data["reranker"] == "token-overlap"
     for name in ABLATION_INDEXES:
         extra = list((tmp_path / "reports").glob(f"*-mini_beir-{name}.json"))
         assert len(extra) == 1

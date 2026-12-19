@@ -123,6 +123,12 @@ def test_compare_covers_every_pair_in_order() -> None:
     assert all(c.p_holm >= c.p_value for c in comparisons)
 
 
+def test_compare_tests_the_reranker_against_hybrid_linear() -> None:
+    main, _ = _reports()
+    comparison = next(c for c in compare(main) if c.label == "Hybrid linear vs + reranker")
+    assert comparison.delta == pytest.approx(0.01)
+
+
 def test_compare_skips_pairs_without_scores() -> None:
     main, _ = _reports()
     comparisons = compare(main)
