@@ -1,4 +1,4 @@
-{"_id": "q1", "text": "how much sun do tomatoes need", "metadata": {}}
-{"_id": "q2", "text": "how to make compost", "metadata": {}}
+{"_id": "q1", "text": "how much sun do tomatoes need", "metadata": {"d1": [{"sentences": [0], "label": "SUPPORT"}]}}
+{"_id": "q2", "text": "how to make compost", "metadata": {"d2": [{"sentences": [1], "label": "SUPPORT"}]}}
 {"_id": "q3", "text": "best time to water the garden", "metadata": {}}
 {"_id": "q4", "text": "query that has no judgements", "metadata": {}}

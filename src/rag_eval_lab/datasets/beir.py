@@ -4,6 +4,7 @@ import hashlib
 import json
 import shutil
 import sys
+import tarfile
 import tempfile
 import time
 import urllib.error
@@ -11,6 +12,7 @@ import urllib.request
 import zipfile
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 _CHUNK_SIZE = 1 << 20
 _MARKER = ".sha256"
@@ -68,6 +70,15 @@ def load_beir(path: Path, split: str = "test") -> BeirDataset:
                 )
             )
 
+    qrels = load_qrels(path, split)
+    queries = {
+        query_id: row["text"] for query_id, row in _read_queries(path).items() if query_id in qrels
+    }
+    return BeirDataset(corpus=corpus, queries=queries, qrels=qrels)
+
+
+def load_qrels(path: Path, split: str = "test") -> dict[str, dict[str, int]]:
+    """Read the relevance judgements `qrels/<split>.tsv` of a BEIR dataset directory."""
     qrels: dict[str, dict[str, int]] = {}
     with (path / "qrels" / f"{split}.tsv").open(encoding="utf-8") as fh:
         next(fh, None)  # header: query-id, corpus-id, score
@@ -76,17 +87,27 @@ def load_beir(path: Path, split: str = "test") -> BeirDataset:
                 continue
             query_id, doc_id, score = line.rstrip("\r\n").split("\t")
             qrels.setdefault(query_id, {})[doc_id] = int(score)
+    return qrels
 
-    queries: dict[str, str] = {}
+
+def _read_queries(path: Path) -> dict[str, dict[str, Any]]:
+    rows: dict[str, dict[str, Any]] = {}
     with (path / "queries.jsonl").open(encoding="utf-8") as fh:
         for line in fh:
             if not line.strip():
                 continue
             row = json.loads(line)
-            if str(row["_id"]) in qrels:
-                queries[str(row["_id"])] = row["text"]
+            rows[str(row["_id"])] = row
+    return rows
 
-    return BeirDataset(corpus=corpus, queries=queries, qrels=qrels)
+
+def load_query_metadata(path: Path) -> dict[str, dict[str, Any]]:
+    """Read the `metadata` object of every query in `queries.jsonl` (`{}` when absent).
+
+    SciFact stores the evidence of a query there, as
+    `{doc_id: [{"sentences": [index, ...], "label": ...}]}`.
+    """
+    return {query_id: row.get("metadata") or {} for query_id, row in _read_queries(path).items()}
 
 
 def _fetch(url: str, dest_file: Path, timeout: float = 60.0) -> str:
@@ -137,15 +158,38 @@ def _fetch_with_retries(url: str, dest_file: Path, attempts: int, backoff_s: flo
     raise AssertionError("unreachable: attempts must be >= 1")  # pragma: no cover
 
 
-def _is_valid(target: Path, spec: DatasetSpec) -> bool:
-    """A dataset is valid when its files exist and its marker holds the spec's sha256.
+def is_valid(target: Path, spec: DatasetSpec, required: tuple[str, ...] = _REQUIRED_FILES) -> bool:
+    """A dataset is valid when its `required` files exist and its marker holds the spec's sha256.
 
     The `.sha256` marker is written only after a verified download of the pinned archive.
     """
     marker = target / _MARKER
     if not marker.is_file() or marker.read_text(encoding="utf-8").strip() != spec.sha256:
         return False
-    return all((target / name).is_file() for name in _REQUIRED_FILES)
+    return all((target / name).is_file() for name in required)
+
+
+def download_verified(spec: DatasetSpec, archive: Path, *, attempts: int, backoff_s: float) -> None:
+    """Download `spec.url` to `archive` (with retries) and check its sha256.
+
+    Raises:
+        ChecksumError: if the downloaded bytes do not match `spec.sha256`.
+    """
+    actual = _fetch_with_retries(spec.url, archive, attempts, backoff_s)
+    if actual != spec.sha256:
+        raise ChecksumError(f"sha256 mismatch for {spec.url}: expected {spec.sha256}, got {actual}")
+
+
+def extract_archive(archive: Path, dest: Path) -> None:
+    """Extract a `.zip` or `.tar.gz` archive into `dest`, chosen by the file name."""
+    if archive.name.endswith(".zip"):
+        with zipfile.ZipFile(archive) as zf:
+            zf.extractall(dest)
+    elif archive.name.endswith(".tar.gz"):
+        with tarfile.open(archive, "r:gz") as tf:
+            tf.extractall(dest, filter="data")
+    else:
+        raise ValueError(f"unsupported archive format: {archive.name}")
 
 
 def download_dataset(name: str, dest: Path, *, attempts: int = 3, backoff_s: float = 2.0) -> Path:
@@ -166,19 +210,16 @@ def download_dataset(name: str, dest: Path, *, attempts: int = 3, backoff_s: flo
         raise ValueError(f"unknown dataset {name!r}; available: {sorted(DATASETS)}") from None
 
     target = dest / name
-    if _is_valid(target, spec):
+    if is_valid(target, spec):
         return target
 
     dest.mkdir(parents=True, exist_ok=True)
     staging = Path(tempfile.mkdtemp(prefix=f".{name}-", dir=dest))
     try:
         archive = staging / f"{name}.zip"
-        actual = _fetch_with_retries(spec.url, archive, attempts, backoff_s)
-        if actual != spec.sha256:
-            raise ChecksumError(f"sha256 mismatch for {name}: expected {spec.sha256}, got {actual}")
+        download_verified(spec, archive, attempts=attempts, backoff_s=backoff_s)
         extracted = staging / "extracted"
-        with zipfile.ZipFile(archive) as zf:
-            zf.extractall(extracted)
+        extract_archive(archive, extracted)
         source = extracted / name
         if not source.is_dir():
             raise ValueError(f"archive for {name} does not contain a '{name}/' directory")
