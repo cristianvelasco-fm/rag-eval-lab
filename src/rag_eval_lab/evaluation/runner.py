@@ -3,7 +3,7 @@
 import subprocess
 import time
 from collections.abc import Sequence
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from typing import Any
 
@@ -43,6 +43,8 @@ class RowResult:
     ndcg_at_10: float
     mrr_at_10: float
     recall_at_100: float
+    # Query id -> nDCG@10, zero for queries with no relevant document retrieved.
+    per_query_ndcg_at_10: dict[str, float] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -108,7 +110,7 @@ async def evaluate(
     """Score the `strategies` (default: every row in `ROWS`) over the queries of `dataset`.
 
     Queries are processed in id order so runs are deterministic. Each metric is the mean
-    over the queries that have qrels.
+    over the queries that have qrels, and the per-query nDCG@10 is kept on each row.
 
     Raises:
         IndexIncompleteError: if the index does not hold every corpus document.
@@ -120,7 +122,7 @@ async def evaluate(
     query_ids = sorted(qid for qid in dataset.queries if qid in dataset.qrels)
     rows: list[RowResult] = []
     for label, strategy in ROWS if strategies is None else strategies:
-        ndcg: list[float] = []
+        ndcg: dict[str, float] = {}
         mrr: list[float] = []
         recall: list[float] = []
         for query_id in query_ids:
@@ -129,10 +131,10 @@ async def evaluate(
             )
             ranking = [r.doc_id for r in results]
             qrels = dataset.qrels[query_id]
-            ndcg.append(ndcg_at_k(ranking, qrels, 10))
+            ndcg[query_id] = ndcg_at_k(ranking, qrels, 10)
             mrr.append(mrr_at_k(ranking, qrels, 10))
             recall.append(recall_at_k(ranking, qrels, 100))
-        rows.append(RowResult(label, strategy, mean(ndcg), mean(mrr), mean(recall)))
+        rows.append(RowResult(label, strategy, mean(ndcg.values()), mean(mrr), mean(recall), ndcg))
 
     version = await session.scalar(
         text("SELECT extversion FROM pg_extension WHERE extname = 'pg_search'")
