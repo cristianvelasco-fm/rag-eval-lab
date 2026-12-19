@@ -56,11 +56,16 @@ run on a CPU, and CI has to stay able to run without downloading anything for it
 - Result on SciFact: the reranker lowers the ranking quality. nDCG@10 goes from 0.744 to
   0.687 (delta -0.057, p (Holm) 0.0007, significant) and MRR@10 from 0.714 to 0.654;
   Recall@100 is unchanged at 0.962. The row falls below every other row except `ts_rank`, including BM25 and dense.
-- This is a negative result for this model on this dataset, and it is kept in the table. A
-  plausible reason, not tested here, is a domain mismatch: the MS MARCO model learned to
-  match a question to a passage that answers it, while SciFact queries are claims and the
-  relevant abstract supports or refutes them. Other models, input including the title, or a
-  score interpolated with the hybrid score were not tried. The result says nothing about
+- This is a negative result for this model on this dataset, and it is kept in the table. It
+  is consistent with the published figure: the BEIR paper (Thakur et al., 2021, Table 2)
+  reports SciFact nDCG@10 of 0.665 for BM25 and 0.688 for BM25 reranked by a cross-encoder
+  based on `ms-marco-MiniLM-L-6-v2`, and our 0.687 matches that number. We did not rerun
+  BEIR's BM25 plus cross-encoder setup ourselves. Read that way, the cross-encoder's own
+  ceiling on SciFact is about 0.69: it lifts a weak first stage (+0.023 in BEIR) but pulls
+  down a stronger one such as hybrid linear (0.744). A domain mismatch (the MS MARCO model
+  matches a question to a passage that answers it, while SciFact queries are claims) is a
+  further hypothesis, not tested here. Other models, input including the title, or a score
+  interpolated with the hybrid score were not tried. The result says nothing about
   rerankers in general.
 - Cost: about 3.7 s per query for 100 candidates (two runs over 300 queries: mean 3.8 and 3.7 s,
   p50 3.8 and 3.7 s, p95 4.5 and 4.4 s) on a CPU of the development machine, which was also
