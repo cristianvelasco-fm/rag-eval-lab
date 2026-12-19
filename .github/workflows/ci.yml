@@ -164,8 +164,8 @@ jobs:
         uses: actions/cache@v6
         with:
           path: .cache/fastembed
-          # Model id from src/rag_eval_lab/settings.py and the fastembed version pinned in uv.lock.
-          key: fastembed-BAAI-bge-small-en-v1.5-0.10.0
+          # Model ids from src/rag_eval_lab/settings.py and the fastembed version pinned in uv.lock.
+          key: fastembed-bge-small-en-v1.5-ms-marco-MiniLM-L-6-v2-0.10.0
       - name: Index SciFact
         run: make index PYTHON=python
       - name: Evaluate
