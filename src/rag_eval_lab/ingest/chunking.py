@@ -59,29 +59,48 @@ _ABBREVIATION_END = re.compile(
 )
 
 
-def split_sentences(text: str) -> list[str]:
-    """Split `text` into sentences with a deterministic regex heuristic.
+def sentence_spans(text: str) -> list[tuple[int, int]]:
+    """Locate the sentences of `text` as `[start, end)` character offsets.
 
-    A boundary is whitespace after `.`, `!` or `?` that is followed by an uppercase letter,
-    a digit, a quote or an opening bracket. Pieces ending in a common abbreviation (`e.g.`,
-    `i.e.`, `et al.`, `vs.`, `Fig.`, `approx.`, `cf.`) are joined with the next one. The
-    heuristic is not a language model: it misses sentences that start in lowercase, splits
-    after unlisted abbreviations or initials (`Dr. Smith`), and keeps `et al.` attached to
-    the next sentence even when it really ended one. Whitespace-only input yields no
-    sentences.
+    The offsets index `text` itself, are in order, never overlap and exclude the whitespace
+    around each sentence, so `text[start:end]` is the sentence. A boundary is whitespace after
+    `.`, `!` or `?` that is followed by an uppercase letter, a digit, a quote or an opening
+    bracket. Pieces ending in a common abbreviation (`e.g.`, `i.e.`, `et al.`, `vs.`, `Fig.`,
+    `approx.`, `cf.`) are joined with the next one. The heuristic is not a language model: it
+    misses sentences that start in lowercase, splits after unlisted abbreviations or initials
+    (`Dr. Smith`), and keeps `et al.` attached to the next sentence even when it really ended
+    one. Whitespace-only input yields no sentences.
     """
-    sentences: list[str] = []
-    carry = ""
-    for piece in _SENTENCE_BOUNDARY.split(text.strip()):
-        piece = f"{carry} {piece}" if carry else piece
-        if _ABBREVIATION_END.search(piece):
-            carry = piece
+    offset = len(text) - len(text.lstrip())
+    body = text.strip()
+    pieces: list[tuple[int, int]] = []
+    piece_start = 0
+    for boundary in _SENTENCE_BOUNDARY.finditer(body):
+        pieces.append((piece_start, boundary.start()))
+        piece_start = boundary.end()
+    pieces.append((piece_start, len(body)))
+
+    spans: list[tuple[int, int]] = []
+    carry_start: int | None = None
+    for start, end in pieces:
+        if carry_start is not None:
+            start = carry_start
+        if _ABBREVIATION_END.search(body[start:end]):
+            carry_start = start
         else:
-            sentences.append(piece)
-            carry = ""
-    if carry:
-        sentences.append(carry)
-    return [s for s in sentences if s.strip()]
+            spans.append((offset + start, offset + end))
+            carry_start = None
+    if carry_start is not None:
+        spans.append((offset + carry_start, offset + len(body)))
+    return [(start, end) for start, end in spans if end > start]
+
+
+def split_sentences(text: str) -> list[str]:
+    """Split `text` into sentences with the heuristic of `sentence_spans`.
+
+    Whitespace-only input yields no sentences.
+    """
+    return [text[start:end] for start, end in sentence_spans(text)]
 
 
 def _pack_sentences(text: str, size: int) -> list[list[str]]:

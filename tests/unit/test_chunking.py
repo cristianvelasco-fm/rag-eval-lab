@@ -1,5 +1,6 @@
 import hashlib
 import json
+from itertools import pairwise
 
 import pytest
 
@@ -9,6 +10,7 @@ from rag_eval_lab.ingest.chunking import (
     Chunk,
     ChunkingProfile,
     chunk_document,
+    sentence_spans,
     split_sentences,
 )
 from rag_eval_lab.ingest.service import content_hash
@@ -207,3 +209,28 @@ def test_content_hash_of_word_profiles_ignores_split() -> None:
     assert content_hash(doc, SENTENCE_128, "hash-384") != content_hash(
         doc, ChunkingProfile("sentence-128", 128, 0), "hash-384"
     )
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "One. Two! Three? Four.",
+        "Smith et al. Reported a result. It held. See Fig. 2 for details. The end.",
+        "Double  spaces.  Between   sentences.   Here.",
+        "  Leading and trailing whitespace. Around the text.  \n",
+        "\u03b1-synuclein aggregates in neurons. Études show it. Café s\u2019 data (n=3) agree.",
+        "Compare e.g.  the first,  i.e.  the second. Then stop.",
+        "No terminal punctuation",
+        'One. "Two" ends. (Three) 4 five.',
+    ],
+)
+def test_sentence_spans_match_split_sentences(text: str) -> None:
+    spans = sentence_spans(text)
+    assert [text[start:end] for start, end in spans] == split_sentences(text)
+    assert all(0 <= start < end <= len(text) for start, end in spans)
+    assert all(a[1] <= b[0] for a, b in pairwise(spans))
+
+
+def test_sentence_spans_empty() -> None:
+    assert sentence_spans("") == []
+    assert sentence_spans("  \n ") == []
