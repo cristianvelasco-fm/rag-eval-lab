@@ -3,7 +3,7 @@ DATABASE_URL ?= postgresql+asyncpg://rag:rag@localhost:5432/rag
 TEST_DATABASE_URL ?= postgresql+asyncpg://rag:rag@localhost:5432/rag_test
 
 .DEFAULT_GOAL := help
-.PHONY: help up db down demo migrate index eval baseline test-db test test-unit lint
+.PHONY: help up db down demo migrate index eval baseline bench test-db test test-unit lint
 
 help: ## List the available targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F ':.*## ' '{printf "  %-10s %s\n", $$1, $$2}'
@@ -31,6 +31,9 @@ eval: ## Evaluate all strategies, check the baseline and write docs/results.md
 
 baseline: ## Re-record evals/baseline.json and docs/results.md
 	RAG_DATABASE_URL=$(DATABASE_URL) $(PYTHON) -m rag_eval_lab.evaluation --dataset scifact --update-baseline --write-results
+
+bench: ## Time every strategy against the running API and write docs/benchmarks.md (needs BENCH_ARGS with --hardware)
+	$(PYTHON) -m rag_eval_lab.bench --dataset scifact --output docs/benchmarks.md $(BENCH_ARGS)
 
 test-db: ## Create the throwaway test database if missing (requires `make db`)
 	docker compose exec -T db psql -U rag -d postgres -tAc "SELECT 1 FROM pg_database WHERE datname = 'rag_test'" | grep -q 1 || docker compose exec -T db createdb -U rag rag_test
