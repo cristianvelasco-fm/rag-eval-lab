@@ -31,16 +31,23 @@ flowchart LR
         lex_ts --> agg
         dense --> agg
         agg --> fusion["Fusion: RRF k=60 or linear alpha=0.5"]
+        fusion --> rerank["Cross-encoder rescoring of the top 100 hybrid linear documents"]
         fusion --> results["Top k documents with snippet"]
+        rerank --> results
     end
     hnsw --> dense
     gin --> lex_ts
     bm25 --> lex_bm25
 ```
 
-A request names one strategy: `bm25`, `ts_rank`, `dense`, `hybrid_rrf` or
-`hybrid_linear`. Single-retriever strategies skip fusion; the hybrids fuse BM25 with the
-dense list. Ingestion is idempotent: a document is keyed by a content hash covering its
+A request names one strategy: `bm25`, `ts_rank`, `dense`, `hybrid_rrf`, `hybrid_linear` or
+`hybrid_linear_rerank`. Single-retriever strategies skip fusion; the hybrids fuse BM25 with
+the dense list. `hybrid_linear_rerank` takes the top 100 documents of `hybrid_linear`, scores
+each (query, best chunk text) pair with a small cross-encoder and reorders them by that score
+([ADR-0009](adr/0009-cross-encoder-reranker.md)). It reorders the same 100 documents, so its
+recall is that of `hybrid_linear`; the cost is the extra scoring time per query.
+
+Ingestion is idempotent: a document is keyed by a content hash covering its
 title, text, chunking profile and embedder name, so unchanged documents are skipped and
 changed ones are re-chunked and re-embedded.
 
@@ -85,13 +92,14 @@ download it again.
 | Dataset loader | `src/rag_eval_lab/datasets/beir.py` | Download with pinned sha256, read corpus, queries and qrels |
 | Chunking | `src/rag_eval_lab/ingest/chunking.py` | Profiles `fixed-256`, `fixed-128` (word windows) and `sentence-128` (packed sentences, regex splitter) |
 | Ingestion | `src/rag_eval_lab/ingest/service.py` | Idempotent, batched, keyed by content hash |
+| Rerankers | `src/rag_eval_lab/rerank/` | `Reranker` protocol, fastembed cross-encoder (loaded on first use), token-overlap backend for tests |
 | Embedders | `src/rag_eval_lab/embed/` | `Embedder` protocol, fastembed backend, hashing backend for tests |
 | Lexical retrieval | `src/rag_eval_lab/retrieve/lexical.py` | BM25 (`pg_search`) and `ts_rank_cd` |
 | Dense retrieval | `src/rag_eval_lab/retrieve/dense.py` | pgvector HNSW, cosine |
 | Fusion | `src/rag_eval_lab/retrieve/fusion.py` | Max aggregation, RRF, linear fusion |
 | Search | `src/rag_eval_lab/retrieve/search.py` | One entry point over all strategies |
 | API | `src/rag_eval_lab/api/` | `POST /documents`, `POST /search`, `GET /healthz`, `GET /readyz` |
-| Evaluation | `src/rag_eval_lab/evaluation/` | Metrics, runner, report, baseline gate, chunking ablation |
+| Evaluation | `src/rag_eval_lab/evaluation/` | Metrics, runner, report, baseline gate, chunking ablation, significance tests, reranker latency |
 | Seed | `src/rag_eval_lab/seed.py` | Demo corpus for the compose stack |
 | Migrations | `migrations/versions/0001_initial.py` | Schema and indexes |
 
