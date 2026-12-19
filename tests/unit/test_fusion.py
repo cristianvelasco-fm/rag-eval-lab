@@ -1,6 +1,6 @@
 import pytest
 
-from rag_eval_lab.retrieve.fusion import Hit, aggregate_max, linear, rrf
+from rag_eval_lab.retrieve.fusion import Hit, aggregate_max, linear, reorder, rrf
 
 
 def test_aggregate_max_keeps_best_chunk() -> None:
@@ -52,3 +52,19 @@ def test_linear_missing_doc_counts_zero() -> None:
 
 def test_linear_both_empty_returns_empty() -> None:
     assert linear([], []) == []
+
+
+def test_reorder_sorts_by_new_score_and_replaces_scores() -> None:
+    hits = [Hit("a", 0.9), Hit("b", 0.5), Hit("c", 0.1)]
+    assert reorder(hits, [0.2, 3.0, 1.0]) == [Hit("b", 3.0), Hit("c", 1.0), Hit("a", 0.2)]
+
+
+def test_reorder_ties_keep_the_input_order() -> None:
+    hits = [Hit("z", 0.9), Hit("m", 0.5), Hit("a", 0.1), Hit("k", 0.05)]
+    assert [h.doc_id for h in reorder(hits, [1.0, 2.0, 1.0, 2.0])] == ["m", "k", "z", "a"]
+
+
+def test_reorder_empty_and_length_mismatch() -> None:
+    assert reorder([], []) == []
+    with pytest.raises(ValueError, match="2 scores for 1 hits"):
+        reorder([Hit("a", 1.0)], [1.0, 2.0])

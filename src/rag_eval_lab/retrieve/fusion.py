@@ -76,3 +76,18 @@ def linear(lexical: list[Hit], dense: list[Hit], alpha: float = 0.5) -> list[Hit
         for doc_id in lexical_norm.keys() | dense_norm.keys()
     }
     return _ranked(scores)
+
+
+def reorder(hits: Sequence[Hit], scores: Sequence[float]) -> list[Hit]:
+    """Reorder `hits` by new `scores`, one per hit, replacing the old scores.
+
+    Documents are sorted by score descending; ties keep their order in `hits`, so the
+    result is deterministic whenever `hits` is.
+
+    Raises:
+        ValueError: if `hits` and `scores` differ in length.
+    """
+    if len(hits) != len(scores):
+        raise ValueError(f"got {len(scores)} scores for {len(hits)} hits")
+    order = sorted(range(len(hits)), key=lambda i: -scores[i])
+    return [Hit(hits[i].doc_id, scores[i]) for i in order]
