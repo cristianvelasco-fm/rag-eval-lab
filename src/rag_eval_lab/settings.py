@@ -13,6 +13,7 @@ class Settings(BaseSettings):
     database_url: str = "postgresql+asyncpg://rag:rag@localhost:5432/rag"
     embedding_model: str = "BAAI/bge-small-en-v1.5"
     embedding_dim: int = 384
+    reranker_model: str = "Xenova/ms-marco-MiniLM-L-6-v2"
     embedder: Literal["fastembed", "hash"] = "fastembed"
     data_dir: Path = Path("data")
     candidates: int = 100

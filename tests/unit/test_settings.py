@@ -38,3 +38,10 @@ def test_embedder_rejects_unknown_value(monkeypatch: pytest.MonkeyPatch) -> None
     monkeypatch.setenv("RAG_EMBEDDER", "openai")
     with pytest.raises(ValueError):
         Settings()
+
+
+def test_reranker_model_default_and_override(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("RAG_RERANKER_MODEL", raising=False)
+    assert Settings().reranker_model == "Xenova/ms-marco-MiniLM-L-6-v2"
+    monkeypatch.setenv("RAG_RERANKER_MODEL", "Xenova/ms-marco-MiniLM-L-12-v2")
+    assert Settings().reranker_model == "Xenova/ms-marco-MiniLM-L-12-v2"
