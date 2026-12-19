@@ -98,3 +98,20 @@ def test_render_markdown_declares_the_setup() -> None:
     assert "## Concurrency 1" in page
     assert "## Concurrency 4" in page
     assert "## How to reproduce" in page
+
+
+def test_render_markdown_names_strategies_missing_from_a_table() -> None:
+    page = render_markdown(
+        SETUP,
+        [
+            Section(
+                1,
+                [
+                    summarize("bm25", [10.0], errors=0, wall_s=1.0),
+                    summarize("hybrid_linear_rerank", [900.0], errors=0, wall_s=1.0),
+                ],
+            ),
+            Section(4, [summarize("bm25", [12.0], errors=0, wall_s=0.5)]),
+        ],
+    )
+    assert page.count("Not measured at this concurrency: `hybrid_linear_rerank`.") == 1

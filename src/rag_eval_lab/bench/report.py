@@ -133,8 +133,14 @@ def render_markdown(setup: Setup, sections: Sequence[Section]) -> str:
         f"{setup.queries} distinct test queries",
         "",
     ]
+    measured = {s.strategy for section in sections for s in section.stats}
     for section in sections:
-        out += [f"## Concurrency {section.concurrency}", "", render_table(section.stats), ""]
+        out += [f"## Concurrency {section.concurrency}", ""]
+        skipped = sorted(measured - {s.strategy for s in section.stats})
+        if skipped:
+            names = ", ".join(f"`{name}`" for name in skipped)
+            out += [f"Not measured at this concurrency: {names}.", ""]
+        out += [render_table(section.stats), ""]
     out += [
         "## Method",
         "",
@@ -143,6 +149,7 @@ def render_markdown(setup: Setup, sections: Sequence[Section]) -> str:
         "- Queries are the test queries of the dataset in a fixed order. Warmup requests use the "
         "first queries and are not counted; measured requests continue from there and wrap "
         "around when there are fewer queries than requests.",
+        "- The reranker loads its model on its first request, which falls in the warmup.",
         "- Percentiles use linear interpolation between closest ranks (numpy's default). With "
         "few requests, p95 sits close to the maximum.",
         "- Mean, percentiles and maximum cover successful requests; a request that fails or is "
