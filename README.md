@@ -168,8 +168,10 @@ make test               # full suite against a separate rag_test database (needs
 
 ## Roadmap
 
-- **v0.2.0:** extractive `/answer` endpoint with a citation evaluation; tracing.
-- **v0.3.0:** optional local generator (Ollama); a second dataset.
+Shipped releases are listed in the [changelog](CHANGELOG.md).
+
+- **v0.4.0:** extractive `/answer` endpoint with a citation evaluation; tracing.
+- **Later:** optional local generator (Ollama); a second dataset with long documents, where chunking and reranking may behave differently, tied back to the measured SciFact results.
 
 ## Dataset and licenses
 
