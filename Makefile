@@ -4,7 +4,7 @@ TEST_DATABASE_URL ?= postgresql+asyncpg://rag:rag@localhost:5432/rag_test
 MINI_RESULTS ?= evals/reports/results-mini.md
 
 .DEFAULT_GOAL := help
-.PHONY: help up db down demo migrate index eval eval-mini baseline bench test-db test test-unit lint
+.PHONY: help up db down demo migrate index eval eval-mini baseline bench rerank-sweep test-db test test-unit lint
 
 help: ## List the available targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F ':.*## ' '{printf "  %-10s %s\n", $$1, $$2}'
@@ -38,6 +38,9 @@ baseline: ## Re-record evals/baseline.json and docs/results.md
 
 bench: ## Time every strategy against the running API and write docs/benchmarks.md (needs BENCH_ARGS with --hardware)
 	$(PYTHON) -m rag_eval_lab.bench --dataset scifact --output docs/benchmarks.md $(BENCH_ARGS)
+
+rerank-sweep: ## Sweep the reranker (input length, depth, threads, batch), slow; writes docs/reranker-sweep.md (needs SWEEP_ARGS with --hardware)
+	$(PYTHON) -m rag_eval_lab.evaluation.rerank_sweep --dataset scifact --output docs/reranker-sweep.md $(SWEEP_ARGS)
 
 test-db: ## Create the throwaway test database if missing (requires `make db`)
 	docker compose exec -T db psql -U rag -d postgres -tAc "SELECT 1 FROM pg_database WHERE datname = 'rag_test'" | grep -q 1 || docker compose exec -T db createdb -U rag rag_test
