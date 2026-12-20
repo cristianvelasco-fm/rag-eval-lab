@@ -6,24 +6,24 @@ Client-side latency of `POST /search` for each strategy. The numbers are indicat
 
 ## Setup
 
-- **Date:** 2026-12-19
-- **Commit:** `ffeee78`
-- **Target:** the API served directly with `python -m rag_eval_lab.api` (outside Docker) at `http://localhost:8000`, on the full SciFact index of the same database image the compose stack uses; embedding model `BAAI/bge-small-en-v1.5`, reranker `Xenova/ms-marco-MiniLM-L-6-v2`; the compose stack itself seeds only 500 documents
-- **Corpus:** full BEIR SciFact, 5,183 documents (6,639 chunks in the index); index `fixed-256`
+- **Date:** 2026-12-20
+- **Commit:** `a47e856`
+- **Target:** the API served directly with `python -m rag_eval_lab.api` (outside Docker) at `http://localhost:8000`, on the full SciFact index of the same database image the compose stack uses; embedding model `BAAI/bge-small-en-v1.5`, reranker `Xenova/ms-marco-MiniLM-L-6-v2` (top 10, 256 tokens); the compose stack itself seeds only 500 documents
+- **Corpus:** full BEIR SciFact, 5,183 documents (6,639 chunks in the index); index `fixed-256`; index `fixed-256`
 - **Hardware:** AMD Ryzen 5 5600X (6 cores / 12 threads), 12 GB RAM, Windows 11 Pro; PostgreSQL in Docker Desktop 28.3.2 (ParadeDB 0.28.2-pg17)
 - **Load generator:** Windows-11-10.0.26300-SP0, Python 3.12.16
-- **Load:** 100 requests per strategy (30 for the reranked strategy), 5 unmeasured warmup requests, `k` = 10, 300 distinct test queries
+- **Load:** 100 requests per strategy (100 for the reranked strategy), 5 unmeasured warmup requests, `k` = 10, 300 distinct test queries
 
 ## Concurrency 1
 
 | Strategy | Requests | Errors | Mean (ms) | p50 (ms) | p95 (ms) | Max (ms) | Throughput (req/s) |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `bm25` | 100 | 0 | 8.5 | 8.3 | 9.5 | 14.0 | 117.87 |
-| `ts_rank` | 100 | 0 | 37.1 | 32.5 | 77.6 | 102.4 | 26.93 |
-| `dense` | 100 | 0 | 19.6 | 18.4 | 28.7 | 33.9 | 51.13 |
-| `hybrid_rrf` | 100 | 0 | 24.0 | 23.5 | 28.3 | 30.4 | 41.64 |
-| `hybrid_linear` | 100 | 0 | 23.9 | 23.4 | 26.7 | 30.1 | 41.86 |
-| `hybrid_linear_rerank` | 30 | 0 | 3,570.4 | 3,612.4 | 4,291.4 | 4,769.1 | 0.28 |
+| `bm25` | 100 | 0 | 8.6 | 8.5 | 9.5 | 13.1 | 116.12 |
+| `ts_rank` | 100 | 0 | 39.2 | 34.2 | 84.7 | 107.5 | 25.53 |
+| `dense` | 100 | 0 | 17.8 | 17.2 | 22.0 | 28.4 | 56.12 |
+| `hybrid_rrf` | 100 | 0 | 23.0 | 22.7 | 26.3 | 32.6 | 43.40 |
+| `hybrid_linear` | 100 | 0 | 23.7 | 23.3 | 27.0 | 29.2 | 42.27 |
+| `hybrid_linear_rerank` | 100 | 0 | 243.1 | 237.0 | 302.0 | 337.7 | 4.11 |
 
 ## Concurrency 4
 
@@ -31,11 +31,11 @@ Not measured at this concurrency: `hybrid_linear_rerank`.
 
 | Strategy | Requests | Errors | Mean (ms) | p50 (ms) | p95 (ms) | Max (ms) | Throughput (req/s) |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `bm25` | 100 | 0 | 15.3 | 13.5 | 22.1 | 57.8 | 255.67 |
-| `ts_rank` | 100 | 0 | 45.6 | 39.0 | 90.1 | 125.2 | 85.42 |
-| `dense` | 100 | 0 | 33.5 | 32.6 | 40.1 | 48.7 | 117.61 |
-| `hybrid_rrf` | 100 | 0 | 43.3 | 40.5 | 47.5 | 358.4 | 90.90 |
-| `hybrid_linear` | 100 | 0 | 40.5 | 40.3 | 48.1 | 51.3 | 96.98 |
+| `bm25` | 100 | 0 | 13.5 | 13.0 | 16.3 | 35.8 | 293.30 |
+| `ts_rank` | 100 | 0 | 44.7 | 40.0 | 90.2 | 110.1 | 86.44 |
+| `dense` | 100 | 0 | 31.7 | 31.6 | 37.5 | 46.3 | 124.00 |
+| `hybrid_rrf` | 100 | 0 | 40.7 | 37.3 | 46.6 | 351.0 | 96.38 |
+| `hybrid_linear` | 100 | 0 | 43.1 | 41.0 | 59.6 | 100.3 | 90.51 |
 
 ## Method
 
