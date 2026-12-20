@@ -186,6 +186,7 @@ async def evaluate(
     dataset_name: str = "scifact",
     strategies: Sequence[tuple[str, Strategy]] | None = None,
     rerank_depth: int = RERANK_DEPTH,
+    rerank_detail: str | None = None,
 ) -> Report:
     """Score the `strategies` (default: every row in `ROWS`) over the queries of `dataset`.
 
@@ -194,6 +195,7 @@ async def evaluate(
     reranked strategy is scored, the wall time of the `reranker` calls is summarised in
     `Report.rerank_latency`, after one untimed call that loads the model. The reranker
     reorders the top `rerank_depth` documents of the hybrid linear ranking.
+    `rerank_detail` (for example "top 10, 256 tokens") is added to the reranked row's label.
 
     Raises:
         IndexIncompleteError: if the index does not hold every corpus document.
@@ -228,6 +230,8 @@ async def evaluate(
             ndcg[query_id] = ndcg_at_k(ranking, qrels, 10)
             mrr.append(mrr_at_k(ranking, qrels, 10))
             recall.append(recall_at_k(ranking, qrels, 100))
+        if rerank_detail and strategy == "hybrid_linear_rerank":
+            label = label.removesuffix(")") + f", {rerank_detail})"
         rows.append(RowResult(label, strategy, mean(ndcg.values()), mean(mrr), mean(recall), ndcg))
 
     version = await session.scalar(

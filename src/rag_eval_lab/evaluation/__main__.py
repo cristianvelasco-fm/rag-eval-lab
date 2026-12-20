@@ -41,11 +41,13 @@ from rag_eval_lab.evaluation.runner import (
 )
 from rag_eval_lab.ingest import UnknownIndexError, ingest
 from rag_eval_lab.rerank import make_reranker
-from rag_eval_lab.settings import get_settings
+from rag_eval_lab.settings import Settings, get_settings
 
 DEFAULT_RESULTS = Path("docs/results.md")
 DEFAULT_BASELINE = Path("evals/baseline.json")
 DEFAULT_REPORTS = Path("evals/reports")
+# The input limit of the default cross-encoder, used in the label when no cap is set.
+MODEL_MAX_TOKENS = 512
 
 
 class BaselineError(Exception):
@@ -112,6 +114,14 @@ def _ablation_indexes(args: argparse.Namespace) -> list[str]:
     return [name for name in ABLATION_INDEXES if name != args.index]
 
 
+def _rerank_detail(settings: Settings) -> str:
+    """What the reranked row's label says about the reranker setting, e.g. `top 10, 256 tokens`."""
+    detail = f"top {settings.rerank_depth}"
+    if settings.embedder != "hash":  # the offline fake has no token limit
+        detail += f", {settings.reranker_max_length or MODEL_MAX_TOKENS} tokens"
+    return detail
+
+
 def _save_report(report: Report, reports_dir: Path, name: str) -> None:
     stamp = report.timestamp.replace(":", "-")
     reports_dir.mkdir(parents=True, exist_ok=True)
@@ -171,6 +181,7 @@ async def _run(args: argparse.Namespace) -> int:
                 reranker,
                 dataset_name,
                 rerank_depth=settings.rerank_depth,
+                rerank_detail=_rerank_detail(settings),
             )
             ablation = [
                 await evaluate(
