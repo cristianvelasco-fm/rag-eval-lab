@@ -17,6 +17,8 @@ class Settings(BaseSettings):
     embedder: Literal["fastembed", "hash"] = "fastembed"
     data_dir: Path = Path("data")
     candidates: int = 100
+    tracing: Literal["none", "console", "otlp"] = "none"
+    otlp_endpoint: str | None = None
 
 
 @lru_cache

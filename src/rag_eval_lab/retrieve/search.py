@@ -15,6 +15,7 @@ from rag_eval_lab.rerank.base import Reranker
 from rag_eval_lab.retrieve.dense import dense_rows
 from rag_eval_lab.retrieve.fusion import Hit, aggregate_max, linear, reorder, rrf
 from rag_eval_lab.retrieve.lexical import ChunkRow, bm25_rows, ts_rank_rows
+from rag_eval_lab.tracing import stage
 
 Strategy = Literal[
     "bm25", "ts_rank", "dense", "hybrid_rrf", "hybrid_linear", "hybrid_linear_rerank"
@@ -89,31 +90,37 @@ async def search(
     lexical: list[ChunkRow] = []
     dense: list[ChunkRow] = []
     if strategy in ("bm25", "hybrid_rrf", "hybrid_linear", "hybrid_linear_rerank"):
-        lexical = await bm25_rows(session, index_name, query, candidates)
+        with stage("bm25"):
+            lexical = await bm25_rows(session, index_name, query, candidates)
     elif strategy == "ts_rank":
-        lexical = await ts_rank_rows(session, index_name, query, candidates)
+        with stage("ts_rank"):
+            lexical = await ts_rank_rows(session, index_name, query, candidates)
     if strategy in ("dense", "hybrid_rrf", "hybrid_linear", "hybrid_linear_rerank"):
-        # Embedding is CPU-bound and synchronous: keep it off the event loop.
-        vector = await asyncio.to_thread(embedder.embed_query, query)
-        dense = await dense_rows(session, index_name, vector, candidates)
+        with stage("embed"):
+            # Embedding is CPU-bound and synchronous: keep it off the event loop.
+            vector = await asyncio.to_thread(embedder.embed_query, query)
+        with stage("dense"):
+            dense = await dense_rows(session, index_name, vector, candidates)
 
-    if strategy in ("bm25", "ts_rank"):
-        ranked = _hits(lexical)
-    elif strategy == "dense":
-        ranked = _hits(dense)
-    elif strategy == "hybrid_rrf":
-        ranked = rrf([_hits(lexical), _hits(dense)], k=60)
-    else:
-        ranked = linear(_hits(lexical), _hits(dense), alpha=0.5)
+    with stage("fuse"):
+        if strategy in ("bm25", "ts_rank"):
+            ranked = _hits(lexical)
+        elif strategy == "dense":
+            ranked = _hits(dense)
+        elif strategy == "hybrid_rrf":
+            ranked = rrf([_hits(lexical), _hits(dense)], k=60)
+        else:
+            ranked = linear(_hits(lexical), _hits(dense), alpha=0.5)
 
-    snippets = _best_chunk_text(lexical)
-    snippets.update(_best_chunk_text(dense))  # dense wins when both retrievers ranked a doc
+        snippets = _best_chunk_text(lexical)
+        snippets.update(_best_chunk_text(dense))  # dense wins when both retrievers ranked a doc
     if strategy == "hybrid_linear_rerank":
         assert reranker is not None  # checked above
         pool = ranked[:RERANK_DEPTH]
-        # Cross-encoder scoring is CPU-bound and synchronous: keep it off the event loop.
-        scores = await asyncio.to_thread(
-            reranker.rerank, query, [snippets.get(h.doc_id, "") for h in pool]
-        )
+        with stage("rerank"):
+            # Cross-encoder scoring is CPU-bound and synchronous: keep it off the event loop.
+            scores = await asyncio.to_thread(
+                reranker.rerank, query, [snippets.get(h.doc_id, "") for h in pool]
+            )
         ranked = reorder(pool, scores)
     return [SearchResult(h.doc_id, h.score, snippets.get(h.doc_id, "")) for h in ranked[:k]]

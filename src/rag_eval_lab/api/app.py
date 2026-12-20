@@ -36,6 +36,7 @@ from rag_eval_lab.rerank import make_reranker
 from rag_eval_lab.rerank.base import Reranker
 from rag_eval_lab.retrieve.search import search
 from rag_eval_lab.settings import get_settings
+from rag_eval_lab.tracing import TracingMiddleware, setup_tracing, shutdown_tracing
 
 READINESS_TIMEOUT_S = 2.0
 
@@ -72,9 +73,11 @@ def create_app(embedder: Embedder | None = None, reranker: Reranker | None = Non
         app.state.embedder = embedder if embedder is not None else make_embedder(settings)
         app.state.reranker = reranker if reranker is not None else make_reranker(settings)
         app.state.extractors = {}
+        setup_tracing(settings)
         try:
             yield
         finally:
+            shutdown_tracing()
             await engine.dispose()
 
     app = FastAPI(
@@ -83,6 +86,7 @@ def create_app(embedder: Embedder | None = None, reranker: Reranker | None = Non
         description="Ingest documents and search them with BM25, dense and hybrid retrieval.",
         lifespan=lifespan,
     )
+    app.add_middleware(TracingMiddleware)
 
     @app.post("/documents", response_model=IngestResponse)
     async def post_documents(

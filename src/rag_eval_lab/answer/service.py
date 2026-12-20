@@ -10,6 +10,7 @@ from rag_eval_lab.db.models import Document as DocumentRow
 from rag_eval_lab.embed.base import Embedder
 from rag_eval_lab.rerank.base import Reranker
 from rag_eval_lab.retrieve.search import Strategy, search
+from rag_eval_lab.tracing import stage
 
 
 class DocumentTextMissingError(Exception):
@@ -54,12 +55,13 @@ async def answer(
     if not doc_ids:
         return Answer("", []), doc_ids
 
-    rows = await session.execute(
-        select(DocumentRow.doc_id, DocumentRow.text).where(
-            DocumentRow.index_name == index_name, DocumentRow.doc_id.in_(doc_ids)
+    with stage("load_text"):
+        rows = await session.execute(
+            select(DocumentRow.doc_id, DocumentRow.text).where(
+                DocumentRow.index_name == index_name, DocumentRow.doc_id.in_(doc_ids)
+            )
         )
-    )
-    texts = dict(rows.all())
+        texts = dict(rows.all())
     missing = [doc_id for doc_id in doc_ids if texts.get(doc_id) is None]
     if missing:
         raise DocumentTextMissingError(
@@ -69,6 +71,7 @@ async def answer(
     docs = [
         SourceDocument(doc_id, rank, texts[doc_id] or "") for rank, doc_id in enumerate(doc_ids)
     ]
-    # Embedding is CPU-bound and synchronous: keep it off the event loop.
-    extracted = await asyncio.to_thread(extractor.extract, query, docs, max_sentences)
+    with stage("extract"):
+        # Embedding is CPU-bound and synchronous: keep it off the event loop.
+        extracted = await asyncio.to_thread(extractor.extract, query, docs, max_sentences)
     return extracted, doc_ids
