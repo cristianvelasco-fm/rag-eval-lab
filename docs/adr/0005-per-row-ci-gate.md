@@ -1,6 +1,6 @@
 # ADR-0005: Per-row regression gate in CI
 
-- **Status:** Accepted
+- **Status:** Accepted, amended by [ADR-0013](0013-fast-pr-ci-nightly-full-evaluation.md): the SciFact gate runs nightly, on release and baseline pull requests, not on every pull request
 - **Date:** 2026-12-17
 
 ## Context
