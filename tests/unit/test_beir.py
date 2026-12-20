@@ -194,7 +194,7 @@ def test_download_retries_transient_error_then_succeeds(
     assert [p.name for p in tmp_path.iterdir()] == ["mini"]
     lines = capsys.readouterr().err.splitlines()
     assert len(lines) == 2
-    assert lines[0].startswith("download failed (attempt 1/3): ")
+    assert lines[0].startswith("download failed (attempt 1/5): ")
     assert "Connection refused" in lines[0]
     assert lines[0].endswith("; retrying in 0s")
 
@@ -219,6 +219,48 @@ def test_download_backoff_doubles(tmp_path: Path, monkeypatch: pytest.MonkeyPatc
     monkeypatch.setattr(time, "sleep", sleeps.append)
     download_dataset("mini", tmp_path, backoff_s=2.0)
     assert sleeps == [2.0, 4.0]
+
+
+def test_download_defaults_to_five_attempts_with_growing_backoff(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    payload = _build_zip("mini")
+    _register(monkeypatch, payload)
+    errors: list[Exception] = [urllib.error.URLError("refused") for _ in range(10)]
+    calls = _fail_then_succeed(monkeypatch, errors, payload)
+    sleeps: list[float] = []
+    monkeypatch.setattr(time, "sleep", sleeps.append)
+    with pytest.raises(urllib.error.URLError, match="refused"):
+        download_dataset("mini", tmp_path)
+    assert len(calls) == 5
+    assert sleeps == [2.0, 4.0, 8.0, 16.0]
+
+
+def test_download_reuses_valid_local_copy_without_network(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    payload = _build_zip("mini")
+    _register(monkeypatch, payload)
+    calls = _patch_fetch(monkeypatch, payload)
+    first = download_dataset("mini", tmp_path, backoff_s=0)
+    assert len(calls) == 1
+    again = download_dataset("mini", tmp_path, backoff_s=0)
+    assert again == first
+    assert len(calls) == 1
+    marker = (first / ".sha256").read_text(encoding="utf-8").strip()
+    assert marker == hashlib.sha256(payload).hexdigest()
+
+
+def test_download_refetches_when_marker_checksum_differs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    payload = _build_zip("mini")
+    _register(monkeypatch, payload)
+    calls = _patch_fetch(monkeypatch, payload)
+    path = download_dataset("mini", tmp_path, backoff_s=0)
+    (path / ".sha256").write_text("stale", encoding="utf-8")
+    download_dataset("mini", tmp_path, backoff_s=0)
+    assert len(calls) == 2
 
 
 def test_download_gives_up_after_attempts(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

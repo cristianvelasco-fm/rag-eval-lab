@@ -16,6 +16,9 @@ from typing import Any
 
 _CHUNK_SIZE = 1 << 20
 _MARKER = ".sha256"
+_TIMEOUT_S = 120.0
+DEFAULT_ATTEMPTS = 5
+DEFAULT_BACKOFF_S = 2.0
 _REQUIRED_FILES = ("corpus.jsonl", "queries.jsonl", "qrels/test.tsv")
 
 
@@ -110,7 +113,7 @@ def load_query_metadata(path: Path) -> dict[str, dict[str, Any]]:
     return {query_id: row.get("metadata") or {} for query_id, row in _read_queries(path).items()}
 
 
-def _fetch(url: str, dest_file: Path, timeout: float = 60.0) -> str:
+def _fetch(url: str, dest_file: Path, timeout: float = _TIMEOUT_S) -> str:
     """Stream `url` into `dest_file` and return the sha256 hex digest of the bytes written.
 
     `timeout` (seconds) applies to the connection and to each socket read.
@@ -192,14 +195,22 @@ def extract_archive(archive: Path, dest: Path) -> None:
         raise ValueError(f"unsupported archive format: {archive.name}")
 
 
-def download_dataset(name: str, dest: Path, *, attempts: int = 3, backoff_s: float = 2.0) -> Path:
+def download_dataset(
+    name: str,
+    dest: Path,
+    *,
+    attempts: int = DEFAULT_ATTEMPTS,
+    backoff_s: float = DEFAULT_BACKOFF_S,
+) -> Path:
     """Download dataset `name` into `dest/<name>` and return that directory.
 
     The archive goes to a temporary file, its sha256 is verified, and only then it is
-    extracted. On any failure nothing is left behind. An existing valid dataset is reused.
+    extracted. On any failure nothing is left behind. An existing valid dataset (its files and a
+    `.sha256` marker equal to the pinned checksum) is reused without any network request.
 
     Transient network errors (connection failures, timeouts, HTTP 429 and 5xx) are retried
-    up to `attempts` times in total, waiting `backoff_s` seconds and doubling each time. Other
+    up to `attempts` times in total (5 by default), waiting `backoff_s` seconds and doubling each
+    time (2, 4, 8 and 16 s by default). Other
     errors, including a checksum mismatch, fail immediately; the last error is re-raised.
     """
     if attempts < 1:

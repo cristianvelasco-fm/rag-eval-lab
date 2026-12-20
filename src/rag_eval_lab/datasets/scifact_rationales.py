@@ -13,6 +13,8 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from rag_eval_lab.datasets.beir import (
+    DEFAULT_ATTEMPTS,
+    DEFAULT_BACKOFF_S,
     DatasetSpec,
     Document,
     download_verified,
@@ -42,7 +44,12 @@ class AlignmentError(Exception):
         self.sentence_index = sentence_index
 
 
-def fetch_rationales(data_dir: Path, *, attempts: int = 3, backoff_s: float = 2.0) -> Path:
+def fetch_rationales(
+    data_dir: Path,
+    *,
+    attempts: int = DEFAULT_ATTEMPTS,
+    backoff_s: float = DEFAULT_BACKOFF_S,
+) -> Path:
     """Download the original SciFact corpus into `data_dir/scifact/rationales`.
 
     Returns the path of its `corpus.jsonl`. Only that file is kept. The archive is verified
