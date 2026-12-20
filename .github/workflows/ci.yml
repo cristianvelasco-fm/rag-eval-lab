@@ -126,10 +126,9 @@ jobs:
         if: failure()
         run: cat api.log
 
-  evals:
-    needs: integration
+  evals-mini:
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 15
     services:
       db:
         image: paradedb/paradedb:0.28.2-pg17
@@ -146,7 +145,8 @@ jobs:
           --health-retries 20
     env:
       RAG_DATABASE_URL: postgresql+asyncpg://rag:rag@localhost:5432/rag
-      FASTEMBED_CACHE_PATH: ${{ github.workspace }}/.cache/fastembed
+      # Offline embedder and fake reranker: no model download, deterministic numbers.
+      RAG_EMBEDDER: hash
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -154,30 +154,19 @@ jobs:
           python-version: "3.12"
           cache: pip
       - run: pip install -e ".[dev]"
-      - name: Cache SciFact
-        uses: actions/cache@v6
-        with:
-          path: data
-          # sha256 of the pinned archive, see DATASETS["scifact"] in src/rag_eval_lab/datasets/beir.py
-          key: scifact-536e14446a0ba56ed1398ab1055f39fe852686ecad24a6306c80c490fa8e0165
-      - name: Cache embedding model
-        uses: actions/cache@v6
-        with:
-          path: .cache/fastembed
-          # Model ids from src/rag_eval_lab/settings.py and the fastembed version pinned in uv.lock.
-          key: fastembed-bge-small-en-v1.5-ms-marco-MiniLM-L-6-v2-0.10.0
-      - name: Index SciFact
-        run: make index PYTHON=python
-      - name: Evaluate
-        run: make eval PYTHON=python
+      - name: Apply migrations
+        run: make migrate PYTHON=python
+      # The full SciFact gate runs in evals-full.yml (nightly, release PRs, baseline changes).
+      - name: Evaluate the mini fixture
+        run: make eval-mini PYTHON=python
       - name: Upload report
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: eval-report
+          name: eval-mini-report
           path: |
             evals/reports/*.json
-            docs/results.md
+            evals/reports/results-mini.md
           if-no-files-found: warn
 
   docker:
