@@ -7,6 +7,8 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-19
+
 ### Added
 
 - `POST /answer`: an extractive answer made of sentences of the top retrieved documents, each
@@ -33,7 +35,6 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   full index `similarity` reaches F1 0.348 and `lead` 0.096; the evaluation adds about 95 s.
 - `--no-answers` skips the answer evaluation; like `--no-ablation` it cannot be combined with
   `--write-results` or `--update-baseline`.
-
 - Per-stage tracing: `POST /search` and `POST /answer` return a `Server-Timing` header with the
   duration of each stage (`bm25` or `ts_rank`, `embed`, `dense`, `fuse`, `rerank`, `load_text`,
   `extract`), also with the exporter off. With `RAG_TRACING=console` or `otlp`
@@ -132,7 +133,8 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   caching, and a compose smoke test.
 - Architecture decision records and an architecture document under `docs/`.
 
-[Unreleased]: https://github.com/cristianvelasco-fm/rag-eval-lab/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/cristianvelasco-fm/rag-eval-lab/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/cristianvelasco-fm/rag-eval-lab/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/cristianvelasco-fm/rag-eval-lab/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/cristianvelasco-fm/rag-eval-lab/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/cristianvelasco-fm/rag-eval-lab/releases/tag/v0.1.0
