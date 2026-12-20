@@ -163,7 +163,15 @@ async def _run(args: argparse.Namespace) -> int:
                 if args.ingest_only:
                     return 0
             rationale_corpus = None if args.no_answers else _rationale_corpus(args, dataset_path)
-            report = await evaluate(session, dataset, args.index, embedder, reranker, dataset_name)
+            report = await evaluate(
+                session,
+                dataset,
+                args.index,
+                embedder,
+                reranker,
+                dataset_name,
+                rerank_depth=settings.rerank_depth,
+            )
             ablation = [
                 await evaluate(
                     session,
@@ -173,6 +181,7 @@ async def _run(args: argparse.Namespace) -> int:
                     reranker,
                     dataset_name,
                     strategies=[row for row in ROWS if row[1] == ABLATION_STRATEGY],
+                    rerank_depth=settings.rerank_depth,
                 )
                 for index_name in ablation_indexes
             ]

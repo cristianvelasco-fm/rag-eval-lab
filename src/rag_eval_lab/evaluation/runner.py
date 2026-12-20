@@ -21,7 +21,7 @@ from rag_eval_lab.evaluation.answers import citation_valid, score_answer
 from rag_eval_lab.evaluation.metrics import mean, mrr_at_k, ndcg_at_k, recall_at_k
 from rag_eval_lab.ingest import PROFILES, UnknownIndexError, chunk_document
 from rag_eval_lab.rerank.base import Reranker
-from rag_eval_lab.retrieve.search import Strategy, search
+from rag_eval_lab.retrieve.search import RERANK_DEPTH, Strategy, search
 
 ROWS: list[tuple[str, Strategy]] = [
     ("BM25 (pg_search)", "bm25"),
@@ -108,6 +108,7 @@ class Report:
     duration_s: float
     # Set only when a reranked strategy was scored. Never part of the regression gate.
     reranker: str | None = None
+    rerank_depth: int | None = None
     rerank_latency: LatencyStats | None = None
     # Set by the CLI after `evaluate_answers`; part of the regression gate and the results page.
     answers: AnswerReport | None = None
@@ -184,13 +185,15 @@ async def evaluate(
     reranker: Reranker,
     dataset_name: str = "scifact",
     strategies: Sequence[tuple[str, Strategy]] | None = None,
+    rerank_depth: int = RERANK_DEPTH,
 ) -> Report:
     """Score the `strategies` (default: every row in `ROWS`) over the queries of `dataset`.
 
     Queries are processed in id order so runs are deterministic. Each metric is the mean
     over the queries that have qrels, and the per-query nDCG@10 is kept on each row. When a
     reranked strategy is scored, the wall time of the `reranker` calls is summarised in
-    `Report.rerank_latency`, after one untimed call that loads the model.
+    `Report.rerank_latency`, after one untimed call that loads the model. The reranker
+    reorders the top `rerank_depth` documents of the hybrid linear ranking.
 
     Raises:
         IndexIncompleteError: if the index does not hold every corpus document.
@@ -218,6 +221,7 @@ async def evaluate(
                 TOP_K,
                 embedder,
                 reranker=timed,
+                rerank_depth=rerank_depth,
             )
             ranking = [r.doc_id for r in results]
             qrels = dataset.qrels[query_id]
@@ -240,6 +244,7 @@ async def evaluate(
         timestamp=datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
         duration_s=time.perf_counter() - started,
         reranker=reranker.name if timed.durations_ms else None,
+        rerank_depth=rerank_depth if timed.durations_ms else None,
         rerank_latency=_latency_stats(timed.durations_ms) if timed.durations_ms else None,
     )
 

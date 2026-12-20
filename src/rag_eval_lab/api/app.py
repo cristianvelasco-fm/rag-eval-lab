@@ -121,6 +121,7 @@ def create_app(embedder: Embedder | None = None, reranker: Reranker | None = Non
                 embedder,
                 candidates=request.app.state.settings.candidates,
                 reranker=reranker,
+                rerank_depth=request.app.state.settings.rerank_depth,
             )
         took_ms = (time.perf_counter() - start) * 1000
         return SearchResponse(
@@ -158,6 +159,7 @@ def create_app(embedder: Embedder | None = None, reranker: Reranker | None = Non
                 embedder,
                 reranker,
                 candidates=request.app.state.settings.candidates,
+                rerank_depth=request.app.state.settings.rerank_depth,
             )
         took_ms = (time.perf_counter() - start) * 1000
         return AnswerResponse(

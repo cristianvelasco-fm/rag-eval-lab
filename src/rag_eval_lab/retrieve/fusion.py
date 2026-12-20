@@ -91,3 +91,18 @@ def reorder(hits: Sequence[Hit], scores: Sequence[float]) -> list[Hit]:
         raise ValueError(f"got {len(scores)} scores for {len(hits)} hits")
     order = sorted(range(len(hits)), key=lambda i: -scores[i])
     return [Hit(hits[i].doc_id, scores[i]) for i in order]
+
+
+def rerank_prefix(hits: Sequence[Hit], scores: Sequence[float], depth: int) -> list[Hit]:
+    """Reorder only the first `depth` of `hits` by `scores`; the rest keep their order after them.
+
+    `scores` holds one score per rescored hit, that is `min(depth, len(hits))` of them. The
+    rescored prefix gets the new scores (see `reorder`); the tail keeps its original hits.
+    Depth 0 returns `hits` unchanged and a depth of `len(hits)` or more reorders all of them.
+
+    Raises:
+        ValueError: if `depth` is negative or `scores` does not match the prefix length.
+    """
+    if depth < 0:
+        raise ValueError(f"depth must not be negative, got {depth}")
+    return [*reorder(hits[:depth], scores), *hits[depth:]]

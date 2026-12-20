@@ -9,7 +9,7 @@ from rag_eval_lab.answer.base import Answer, Extractor, SourceDocument
 from rag_eval_lab.db.models import Document as DocumentRow
 from rag_eval_lab.embed.base import Embedder
 from rag_eval_lab.rerank.base import Reranker
-from rag_eval_lab.retrieve.search import Strategy, search
+from rag_eval_lab.retrieve.search import RERANK_DEPTH, Strategy, search
 from rag_eval_lab.tracing import stage
 
 
@@ -28,6 +28,7 @@ async def answer(
     embedder: Embedder,
     reranker: Reranker | None,
     candidates: int = 100,
+    rerank_depth: int = RERANK_DEPTH,
 ) -> tuple[Answer, list[str]]:
     """Answer `query` with sentences of the top `k_docs` documents of `strategy`.
 
@@ -50,6 +51,7 @@ async def answer(
         embedder,
         candidates=candidates,
         reranker=reranker,
+        rerank_depth=rerank_depth,
     )
     doc_ids = [r.doc_id for r in results]
     if not doc_ids:

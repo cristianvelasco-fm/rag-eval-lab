@@ -200,3 +200,23 @@ async def test_rerank_reorders_the_hybrid_linear_candidates(
     snippets = {r.doc_id: r.snippet for r in hybrid}
     for r in reranked:
         assert r.score == RERANKER.rerank(query, [snippets[r.doc_id]])[0]
+
+
+async def test_rerank_depth_reorders_only_the_prefix(
+    indexed: AsyncSession, embedder: HashEmbedder
+) -> None:
+    query = "watering tomatoes plants"
+    hybrid = await search(indexed, INDEX, query, "hybrid_linear", 100, embedder)
+    reranked = await search(
+        indexed,
+        INDEX,
+        query,
+        "hybrid_linear_rerank",
+        100,
+        embedder,
+        reranker=RERANKER,
+        rerank_depth=3,
+    )
+    assert len(reranked) == len(hybrid)
+    assert {r.doc_id for r in reranked[:3]} == {r.doc_id for r in hybrid[:3]}
+    assert reranked[3:] == hybrid[3:]

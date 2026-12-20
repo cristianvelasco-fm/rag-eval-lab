@@ -13,7 +13,7 @@ from rag_eval_lab.embed.base import Embedder
 from rag_eval_lab.ingest import PROFILES, UnknownIndexError
 from rag_eval_lab.rerank.base import Reranker
 from rag_eval_lab.retrieve.dense import dense_rows
-from rag_eval_lab.retrieve.fusion import Hit, aggregate_max, linear, reorder, rrf
+from rag_eval_lab.retrieve.fusion import Hit, aggregate_max, linear, rerank_prefix, rrf
 from rag_eval_lab.retrieve.lexical import ChunkRow, bm25_rows, ts_rank_rows
 from rag_eval_lab.tracing import stage
 
@@ -22,7 +22,7 @@ Strategy = Literal[
 ]
 
 MAX_K = 100
-# Documents of the hybrid linear ranking that the cross-encoder rescores.
+# Default number of documents of the hybrid linear ranking that the cross-encoder rescores.
 RERANK_DEPTH = 100
 
 
@@ -54,14 +54,16 @@ async def search(
     embedder: Embedder,
     candidates: int = 100,
     reranker: Reranker | None = None,
+    rerank_depth: int = RERANK_DEPTH,
 ) -> list[SearchResult]:
     """Return the top `k` documents for `query` using `strategy`.
 
     Each retriever fetches `candidates` chunks, which are collapsed to documents by their
     best chunk. Hybrid strategies fuse BM25 with the dense list. The snippet is the text of
     the document's best chunk (the dense one for hybrids, when the dense list has it).
-    `hybrid_linear_rerank` takes the top `RERANK_DEPTH` documents of the hybrid linear
-    ranking and reorders them by the `reranker` score of (query, best chunk text).
+    `hybrid_linear_rerank` reorders the top `rerank_depth` documents of the hybrid
+    linear ranking by the `reranker` score of (query, best chunk text); the rest follow in
+    hybrid linear order.
 
     Raises:
         ValueError: if the query is blank, `k` is outside 1..100, the strategy is unknown or
@@ -116,11 +118,11 @@ async def search(
         snippets.update(_best_chunk_text(dense))  # dense wins when both retrievers ranked a doc
     if strategy == "hybrid_linear_rerank":
         assert reranker is not None  # checked above
-        pool = ranked[:RERANK_DEPTH]
+        pool = ranked[:rerank_depth]
         with stage("rerank"):
             # Cross-encoder scoring is CPU-bound and synchronous: keep it off the event loop.
             scores = await asyncio.to_thread(
                 reranker.rerank, query, [snippets.get(h.doc_id, "") for h in pool]
             )
-        ranked = reorder(pool, scores)
+        ranked = rerank_prefix(ranked, scores, rerank_depth)
     return [SearchResult(h.doc_id, h.score, snippets.get(h.doc_id, "")) for h in ranked[:k]]

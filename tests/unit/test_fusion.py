@@ -1,6 +1,6 @@
 import pytest
 
-from rag_eval_lab.retrieve.fusion import Hit, aggregate_max, linear, reorder, rrf
+from rag_eval_lab.retrieve.fusion import Hit, aggregate_max, linear, reorder, rerank_prefix, rrf
 
 
 def test_aggregate_max_keeps_best_chunk() -> None:
@@ -68,3 +68,33 @@ def test_reorder_empty_and_length_mismatch() -> None:
     assert reorder([], []) == []
     with pytest.raises(ValueError, match="2 scores for 1 hits"):
         reorder([Hit("a", 1.0)], [1.0, 2.0])
+
+
+HYBRID = [Hit("a", 0.9), Hit("b", 0.8), Hit("c", 0.7), Hit("d", 0.6)]
+
+
+def test_rerank_prefix_depth_zero_is_the_identity() -> None:
+    assert rerank_prefix(HYBRID, [], 0) == HYBRID
+
+
+def test_rerank_prefix_reorders_only_the_first_depth_hits() -> None:
+    result = rerank_prefix(HYBRID, [0.1, 0.9], 2)
+    assert result == [Hit("b", 0.9), Hit("a", 0.1), Hit("c", 0.7), Hit("d", 0.6)]
+
+
+@pytest.mark.parametrize("depth", [4, 10])
+def test_rerank_prefix_depth_at_or_beyond_the_length_reorders_everything(depth: int) -> None:
+    scores = [0.1, 0.2, 0.4, 0.3]
+    assert rerank_prefix(HYBRID, scores, depth) == reorder(HYBRID, scores)
+
+
+def test_rerank_prefix_ties_keep_the_hybrid_order() -> None:
+    result = rerank_prefix(HYBRID, [1.0, 1.0, 1.0], 3)
+    assert [h.doc_id for h in result] == ["a", "b", "c", "d"]
+
+
+def test_rerank_prefix_rejects_a_mismatch_and_a_negative_depth() -> None:
+    with pytest.raises(ValueError, match="1 scores for 2 hits"):
+        rerank_prefix(HYBRID, [1.0], 2)
+    with pytest.raises(ValueError, match="negative"):
+        rerank_prefix(HYBRID, [], -1)

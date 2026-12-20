@@ -27,11 +27,16 @@ def _chunking(index_name: str) -> str:
 def _reranker_note(report: Report) -> str:
     if report.reranker is None:
         return ""
+    depth = report.rerank_depth or 100
+    scope = (
+        "the top 100 hybrid linear documents"
+        if depth >= 100
+        else f"the top {depth} of the 100 hybrid linear documents"
+    )
     return (
-        f" The reranked row rescores the top 100 hybrid linear documents with the cross-encoder "
-        f"`{report.reranker}`, using each document's best chunk; it reorders the same 100 "
-        "documents, so its Recall@100 equals the hybrid linear row. Latency is not part of "
-        "this page."
+        f" The reranked row rescores {scope} with the cross-encoder `{report.reranker}`, using "
+        "each document's best chunk; it reorders the same 100 documents, so its Recall@100 "
+        "equals the hybrid linear row. Latency is not part of this page."
     )
 
 
