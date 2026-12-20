@@ -23,9 +23,23 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Download and loading of the sentence boundaries and evidence of the original SciFact
   corpus (`rag_eval_lab.datasets.scifact_rationales`), verified by sha256 like BEIR and never
   versioned. Every sentence aligns with the BEIR text of its document.
+- Answer evaluation (`rag_eval_lab.evaluation.answers`, `evaluate_answers`): the sentences cited
+  by each extractor are scored against the evidence annotated in SciFact (precision, recall, F1
+  and evidence hit; a citation hits a sentence when they overlap by at least 50% of the shorter
+  one), next to the retrieval ceiling and the citation validity. `docs/results.md` gains an
+  "Answer evidence" section, `lead` against `similarity` joins the significance tests, and
+  `evals/baseline.json` gains an `answer` block that `--check` gates with the same 0.01
+  tolerance ([ADR-0011](docs/adr/0011-answer-evaluation-against-scifact-rationales.md)). On the
+  full index `similarity` reaches F1 0.348 and `lead` 0.096; the evaluation adds about 95 s.
+- `--no-answers` skips the answer evaluation; like `--no-ablation` it cannot be combined with
+  `--write-results` or `--update-baseline`.
 
 ### Changed
 
+- The significance table has eight comparisons, so the Holm-adjusted p-values of the existing
+  ones rise slightly (for example 0.0007 to 0.0008); no nDCG@10 or ablation value changes.
+- The evaluation needs the original SciFact corpus: `--dataset scifact` downloads it, and with
+  `--dataset-path` it is read from `rationales/corpus.jsonl` inside the directory.
 - `rag_eval_lab.datasets.beir` can extract `.tar.gz` archives and exposes the qrels and query
   metadata readers.
 

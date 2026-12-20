@@ -39,32 +39,47 @@ Hybrid linear α=0.5, the best strategy above, on each chunking profile. Same co
 | `fixed-128` | 128-word windows, 16-word overlap | 0.740 | 0.712 | 0.962 |
 | `sentence-128` | whole sentences packed up to 128 words, no overlap | 0.742 | 0.709 | 0.957 |
 
+### Answer evidence
+
+Extractive answers of at most 3 sentences from the top 5 documents of Hybrid linear α=0.5, scored against the evidence sentences that SciFact annotates. Only the 188 of 300 queries that have evidence are scored. An extracted sentence hits an evidence sentence of the same document when they overlap by at least 50% of the shorter of the two. Precision is the share of extracted sentences that hit evidence, recall the share of evidence sentences hit, and evidence hit the share of queries with at least one hit. Citation validity is the share of answers whose citations all point into a retrieved document and quote it exactly; it must be 1.000.
+
+| Extractor | Precision | Recall | F1 | Evidence hit | Citation validity |
+| --- | --- | --- | --- | --- | --- |
+| `similarity` | 0.285 | 0.535 | 0.348 | 0.697 | 1.000 |
+| `lead` | 0.078 | 0.147 | 0.096 | 0.202 | 1.000 |
+
+Retrieval ceiling: 0.941 of the 188 queries have an evidence sentence in a document of the top 5, so no extractor can reach a higher evidence hit. Answers are capped at 3 sentences, so recall cannot reach 1 when a query has more evidence sentences.
+
 ### Significance
 
-Paired sign-flip randomisation test over the 300 per-query nDCG@10 scores, 10,000 permutations, fixed seed; p (Holm) is adjusted across the 7 comparisons shown. Δ is the second minus the first; a difference is called significant when p (Holm) < 0.05, a convention, not a finding.
+Paired sign-flip randomisation test over the 300 per-query nDCG@10 scores (the answer comparison uses the 188 per-query F1 scores), 10,000 permutations, fixed seed; p (Holm) is adjusted across the 8 comparisons shown. Δ is the second minus the first, in nDCG@10 (F1 for the answer comparison); a difference is called significant when p (Holm) < 0.05, a convention, not a finding.
 
-| Comparison | Δ nDCG@10 | p | p (Holm) |
+| Comparison | Δ | p | p (Holm) |
 | --- | --- | --- | --- |
-| ts_rank vs BM25 | +0.311 | 0.0001 | 0.0007 |
+| ts_rank vs BM25 | +0.311 | 0.0001 | 0.0008 |
 | BM25 vs Dense | +0.028 | 0.0958 | 0.4790 |
 | Dense vs Hybrid RRF | +0.018 | 0.1375 | 0.5499 |
 | Hybrid RRF vs Hybrid linear | +0.007 | 0.3873 | 1.0000 |
-| Hybrid linear vs + reranker | -0.057 | 0.0001 | 0.0007 |
+| Hybrid linear vs + reranker | -0.057 | 0.0001 | 0.0008 |
+| Answer: lead vs similarity | +0.252 | 0.0001 | 0.0008 |
 | Chunking: fixed-256 vs fixed-128 | -0.004 | 0.5798 | 1.0000 |
 | Chunking: fixed-256 vs sentence-128 | -0.002 | 0.7490 | 1.0000 |
 
 ### What the numbers say
 
 - Hybrid linear (0.744), hybrid RRF (0.737), dense (0.719) and BM25 (0.692) are ordered that way, but after the Holm adjustment none of the three neighbouring gaps among them is distinguishable from noise (p (Holm) 0.48, 0.55 and 1.00). With 300 queries, differences of 0.01 to 0.03 nDCG@10 are not established either way; the ordering of these four is indicative only. Non-neighbouring pairs, such as BM25 against hybrid linear, were not tested.
-- Postgres' built-in `ts_rank` is far behind (0.380), and this is the one difference that is significant (+0.311 for BM25, p (Holm) 0.0007). It has no inverse document frequency, term-frequency saturation or length normalisation, so common words weigh as much as rare ones. It is kept as a baseline to show what BM25 buys, not as a contender ([ADR-0003](docs/adr/0003-bm25-with-pg-search.md)).
+- Postgres' built-in `ts_rank` is far behind (0.380), and this is the largest difference on the page (+0.311 for BM25, p (Holm) 0.0008). It has no inverse document frequency, term-frequency saturation or length normalisation, so common words weigh as much as rare ones. It is kept as a baseline to show what BM25 buys, not as a contender ([ADR-0003](docs/adr/0003-bm25-with-pg-search.md)).
 - Reciprocal rank fusion (k=60) and min-max linear fusion (weight 0.5, not tuned) differ by 0.007 nDCG@10 (p 0.39, p (Holm) 1.00) and have the same Recall@100. This project does not claim one fusion is better than the other ([ADR-0004](docs/adr/0004-max-aggregation-and-fusion.md)).
 - Every method retrieves at least 91% of the relevant documents in its top 100 except `ts_rank` (77%), so the headroom for a reranker is in the ordering of the top 10, not in candidate recall.
-- The cross-encoder reranker makes ranking worse here: nDCG@10 falls from 0.744 to 0.687 (-0.057, p (Holm) 0.0007, significant) and MRR@10 from 0.714 to 0.654, below BM25 and dense as well. Recall@100 is unchanged at 0.962 by construction, since it reorders the same 100 documents. This matches the published figure: BEIR (Thakur et al., 2021, Table 2) reports 0.688 nDCG@10 on SciFact for BM25 reranked by a cross-encoder based on the same MiniLM-L-6 model (0.665 for BM25 alone), so about 0.69 looks like this reranker's own ceiling here, which helps a weak first stage but drags down a stronger one; we did not rerun BEIR's setup. A domain mismatch (the model is trained on questions, SciFact queries are claims) is an untested further hypothesis. Other models, the title in the input or interpolating with the hybrid score were not tried, so this says nothing about rerankers in general ([ADR-0009](docs/adr/0009-cross-encoder-reranker.md)).
+- The cross-encoder reranker makes ranking worse here: nDCG@10 falls from 0.744 to 0.687 (-0.057, p (Holm) 0.0008, significant) and MRR@10 from 0.714 to 0.654, below BM25 and dense as well. Recall@100 is unchanged at 0.962 by construction, since it reorders the same 100 documents. This matches the published figure: BEIR (Thakur et al., 2021, Table 2) reports 0.688 nDCG@10 on SciFact for BM25 reranked by a cross-encoder based on the same MiniLM-L-6 model (0.665 for BM25 alone), so about 0.69 looks like this reranker's own ceiling here, which helps a weak first stage but drags down a stronger one; we did not rerun BEIR's setup. A domain mismatch (the model is trained on questions, SciFact queries are claims) is an untested further hypothesis. Other models, the title in the input or interpolating with the hybrid score were not tried, so this says nothing about rerankers in general ([ADR-0009](docs/adr/0009-cross-encoder-reranker.md)).
 - The reranker costs about 3.7 s per query for 100 candidates (two runs: mean 3.8 and 3.7 s, p95 4.5 and 4.4 s) on a CPU of the development machine, which was also short on memory; the full evaluation went from about 48 s to about 19 to 20 min. The timing is saved in the JSON report and is not part of the results page or of the CI gate. Over HTTP, on the full index, the same strategy measures a p50 of about 3.6 s ([Latency](#latency)).
 
+- The answers are read against the retrieval ceiling. In 94.1% of the 188 queries with evidence a retrieved document (top 5) holds an annotated evidence sentence, so retrieval fails for about 6% of them. The `similarity` extractor cites at least one evidence sentence in 69.7%, so about 24 points of the queries are lost in the selection of sentences, four times what retrieval loses. When it cites a sentence it is right 28.5% of the time (precision) and it finds 53.5% of the evidence sentences (recall); F1 is 0.348. Most cited sentences are not annotated evidence, which a 3-sentence answer over 5 documents makes likely, and a sentence that is not annotated is not necessarily wrong, so precision is a lower bound on usefulness.
+- `similarity` beats the `lead` baseline (F1 0.348 against 0.096, +0.252, p (Holm) 0.0008, significant): the evidence is rarely at the start of an abstract, and embedding the sentences finds it much more often (evidence hit 0.697 against 0.202). Both extractors cite only retrieved text, and citation validity is 1.000 for both, which is a structural check and not a measure of quality.
+- Read recall with its cap in mind: an answer holds at most 3 sentences, the queries have 1.95 evidence sentences on average (366 pairs over 188 queries) and 20 of them have more than 3, so those 20 can never reach a recall of 1. The numbers are for the sentence-level agreement with what people annotated, one claim can have valid evidence nobody annotated, and they say nothing about the quality of answers on another corpus ([ADR-0011](docs/adr/0011-answer-evaluation-against-scifact-rationales.md)).
 - Chunking barely moves the result: across the three profiles hybrid linear spans 0.740 to 0.744 nDCG@10 and 0.957 to 0.962 Recall@100, and neither extra profile differs significantly from `fixed-256` (p (Holm) 1.00 for both). That is the absence of a detected difference, not proof of equivalence. SciFact abstracts are short, so most documents give one or two chunks and there is little for a boundary to change; this says nothing about corpora with long documents.
 
-All numbers come from one dataset and one embedding model; the ablation covers one strategy on three chunking profiles. The significance tests treat queries as the sampling unit and are not part of the CI gate ([ADR-0008](docs/adr/0008-paired-significance-test.md)).
+All numbers come from one dataset and one embedding model; the ablation covers one strategy on three chunking profiles, and the answers are evaluated for one retrieval setting. The significance tests treat queries as the sampling unit and are not part of the CI gate ([ADR-0008](docs/adr/0008-paired-significance-test.md)).
 
 ### Latency
 
@@ -95,10 +110,10 @@ Needs Python 3.11 or 3.12 and the project installed (`pip install -e ".[dev]"`).
 ```bash
 make db       # start only the database
 make index    # download SciFact, build the three indexes (fixed-256, fixed-128, sentence-128): about 21 min on a laptop CPU, about 7 min per profile
-make eval     # evaluate all strategies and the chunking ablation, check the baseline, write docs/results.md: about 20 min, almost all of it the reranker
+make eval     # evaluate all strategies, the chunking ablation and the answers, check the baseline, write docs/results.md: about 20 min, almost all of it the reranker
 ```
 
-`make eval` exits non-zero if any strategy's nDCG@10 falls below its baseline minus 0.01 ([ADR-0005](docs/adr/0005-per-row-ci-gate.md)). The timings above are from one machine; they will vary with your CPU.
+`make eval` exits non-zero if any strategy's nDCG@10 or any extractor's answer F1 falls below its baseline minus 0.01 ([ADR-0005](docs/adr/0005-per-row-ci-gate.md), [ADR-0011](docs/adr/0011-answer-evaluation-against-scifact-rationales.md)); it also downloads the original SciFact corpus (3 MB, checksum verified) for the sentence boundaries. The timings above are from one machine; they will vary with your CPU.
 
 ## Answers
 
@@ -189,6 +204,7 @@ More detail in [docs/architecture.md](docs/architecture.md).
 | [0008](docs/adr/0008-paired-significance-test.md) | Paired randomisation test with Holm adjustment for the results table |
 | [0009](docs/adr/0009-cross-encoder-reranker.md) | Small CPU cross-encoder over the hybrid linear top 100; latency kept out of the gate |
 | [0010](docs/adr/0010-extractive-answers-from-document-text.md) | Extractive answers quoted from the stored document text, with verifiable citations |
+| [0011](docs/adr/0011-answer-evaluation-against-scifact-rationales.md) | Answers scored per sentence against SciFact's annotated evidence, with a retrieval ceiling and a gate on F1 |
 
 The full index is in [docs/adr/README.md](docs/adr/README.md).
 
@@ -207,7 +223,7 @@ make test               # full suite against a separate rag_test database (needs
 ## Known limitations
 
 - **Small chunking ablation.** Three profiles (`fixed-256`, `fixed-128`, `sentence-128`), compared on the best strategy only, with a regex sentence splitter. SciFact abstracts are short, so chunking has little room to matter on this dataset; a fair chunking comparison needs a corpus with long documents.
-- **Answers are extractive and not yet evaluated.** `POST /answer` quotes sentences of the retrieved documents with a regex sentence splitter; it does not generate text, and this release does not yet measure how well the sentences match the evidence annotated in SciFact. The one reranker tried lowers nDCG@10 on SciFact (see above), so reranking is implemented and measured but not a recommended setting.
+- **Answers are extractive, and the evidence is one annotation.** `POST /answer` quotes sentences of the retrieved documents with a regex sentence splitter; it does not generate text and gives no verdict on whether a claim is supported. Its sentences are scored against the sentences SciFact annotates, with a 50% overlap rule and a cap of 3 sentences, so recall cannot reach 1 for queries with more evidence; valid evidence that nobody annotated counts as a miss, and 112 of the 300 queries have no evidence and are not scored. The one reranker tried lowers nDCG@10 on SciFact (see above), so reranking is implemented and measured but not a recommended setting.
 - **One dataset.** The conclusions hold for SciFact and `bge-small`; they are not evidence for other domains or models.
 - **Timings are indicative.** Index and eval durations and the latency benchmark come from one desktop CPU with 12 GB of RAM (the benchmark from a single run, with the API served outside Docker) and are not gated in CI, because timings on shared runners are not deterministic.
 - **The seeded stack is small.** `docker compose up` indexes the first 500 SciFact documents, not the full corpus, so queries from the quickstart search a subset.
@@ -216,7 +232,7 @@ make test               # full suite against a separate rag_test database (needs
 
 Shipped releases are listed in the [changelog](CHANGELOG.md).
 
-- **v0.4.0:** extractive `/answer` endpoint with a citation evaluation; tracing.
+- **v0.4.0:** extractive `/answer` endpoint with an evidence evaluation; tracing.
 - **Later:** optional local generator (Ollama); a second dataset with long documents, where chunking and reranking may behave differently, tied back to the measured SciFact results.
 
 ## Dataset and licenses
