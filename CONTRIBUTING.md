@@ -33,7 +33,15 @@ make db
 make index && make eval
 ```
 
-`make eval` checks the result against `evals/baseline.json` and fails on a regression. CI runs the same gate.
+`make eval` checks the result against `evals/baseline.json` and fails on a regression. CI runs the same gate every night and on demand ([ADR-0013](docs/adr/0013-fast-pr-ci-nightly-full-evaluation.md)); every pull request runs only `make eval-mini`, the same evaluation on a synthetic fixture with the offline embedder, which needs the database (`make db`) and no download.
+
+### Requesting the full evaluation on a pull request
+
+The SciFact evaluation takes too long for every pull request. It runs automatically when a pull request changes `evals/baseline.json` or `docs/results.md`. For any other change that can move retrieval (chunking, SQL, embeddings, fusion, ranking) and for release pull requests, a maintainer adds the `full-eval` label; the `evals-full` workflow then runs on that pull request and on each new push to it. Maintainers can also start it by hand from the Actions tab (`workflow_dispatch`). If the mini baseline has to change, regenerate it with the same flow as the SciFact one:
+
+```bash
+RAG_EMBEDDER=hash python -m rag_eval_lab.evaluation --dataset-path tests/fixtures/mini_beir --ingest --update-baseline evals/baseline-mini.json
+```
 
 - Update `evals/baseline.json` and `docs/results.md` with `make baseline` only intentionally, and explain the change in the pull request.
 - Never commit the dataset or anything derived from it (corpus, queries, chunks, embeddings). SciFact is licensed CC BY-NC 2.0 and is downloaded at run time; see [ADR-0002](docs/adr/0002-scifact-download-only.md). Tests use the synthetic fixtures in `tests/fixtures/`.
@@ -44,7 +52,7 @@ make index && make eval
 2. Make small, atomic commits that follow [Conventional Commits](https://www.conventionalcommits.org/), for example `fix(retrieval): handle empty query`.
 3. Add or update tests for the behavior you change.
 4. Open a pull request and fill in the template: context, decision, and how it was tested.
-5. Wait for CI to be green (lint, mypy, unit tests on 3.11 and 3.12, integration, evaluation gate, Docker smoke test).
+5. Wait for CI to be green (lint, mypy, unit tests on 3.11 and 3.12, integration, mini evaluation, Docker smoke test), plus the `evals-full` workflow when the pull request is labelled `full-eval` or changes the baseline.
 
 ## Architecture decisions
 

@@ -7,6 +7,24 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- `make eval-mini` and `evals/baseline-mini.json`: the whole evaluation (strategies, ablation,
+  answers and significance) on `tests/fixtures/mini_beir` with the offline `hash` embedder,
+  checked against its own baseline and written to `evals/reports/results-mini.md`, never to
+  `docs/results.md`.
+- `evals-full.yml`: the SciFact evaluation as a nightly, manual, baseline-change and
+  `full-eval` label workflow, with a cached `pg_dump` of the index restored instead of
+  reindexing when nothing that builds it has changed
+  ([ADR-0013](docs/adr/0013-fast-pr-ci-nightly-full-evaluation.md)).
+
+### Changed
+
+- The `evals` CI job is replaced by `evals-mini`, which runs in seconds, so a pull request's CI
+  takes about 10 minutes instead of 30 to 60. The SciFact gate no longer runs on every pull
+  request ([ADR-0013](docs/adr/0013-fast-pr-ci-nightly-full-evaluation.md), amending
+  [ADR-0005](docs/adr/0005-per-row-ci-gate.md)).
+
 ## [0.4.0] - 2026-12-19
 
 ### Added
