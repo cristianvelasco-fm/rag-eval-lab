@@ -4,6 +4,10 @@ import pytest
 
 from rag_eval_lab.settings import Settings, get_settings
 
+DEFAULT_BATCH_SIZE = 64
+DEFAULT_MAX_LENGTH = None
+DEFAULT_DEPTH = 100
+
 
 @pytest.fixture(autouse=True)
 def _clear_settings_cache() -> Iterator[None]:
@@ -45,3 +49,46 @@ def test_reranker_model_default_and_override(monkeypatch: pytest.MonkeyPatch) ->
     assert Settings().reranker_model == "Xenova/ms-marco-MiniLM-L-6-v2"
     monkeypatch.setenv("RAG_RERANKER_MODEL", "Xenova/ms-marco-MiniLM-L-12-v2")
     assert Settings().reranker_model == "Xenova/ms-marco-MiniLM-L-12-v2"
+
+
+def test_reranker_defaults_keep_the_model_limits(monkeypatch: pytest.MonkeyPatch) -> None:
+    for name in (
+        "RAG_RERANKER_THREADS",
+        "RAG_RERANKER_BATCH_SIZE",
+        "RAG_RERANKER_MAX_LENGTH",
+        "RAG_RERANK_DEPTH",
+    ):
+        monkeypatch.delenv(name, raising=False)
+    settings = Settings()
+    assert settings.reranker_threads is None
+    assert settings.reranker_batch_size == DEFAULT_BATCH_SIZE
+    assert settings.reranker_max_length == DEFAULT_MAX_LENGTH
+    assert settings.rerank_depth == DEFAULT_DEPTH
+
+
+def test_reranker_settings_env_override(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("RAG_RERANKER_THREADS", "4")
+    monkeypatch.setenv("RAG_RERANKER_BATCH_SIZE", "16")
+    monkeypatch.setenv("RAG_RERANKER_MAX_LENGTH", "256")
+    monkeypatch.setenv("RAG_RERANK_DEPTH", "30")
+    settings = Settings()
+    assert (settings.reranker_threads, settings.reranker_batch_size) == (4, 16)
+    assert (settings.reranker_max_length, settings.rerank_depth) == (256, 30)
+
+
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [
+        ("RAG_RERANKER_THREADS", "0"),
+        ("RAG_RERANKER_BATCH_SIZE", "0"),
+        ("RAG_RERANKER_MAX_LENGTH", "0"),
+        ("RAG_RERANK_DEPTH", "0"),
+        ("RAG_RERANK_DEPTH", "101"),
+    ],
+)
+def test_reranker_settings_reject_out_of_range_values(
+    monkeypatch: pytest.MonkeyPatch, name: str, value: str
+) -> None:
+    monkeypatch.setenv(name, value)
+    with pytest.raises(ValueError):
+        Settings()

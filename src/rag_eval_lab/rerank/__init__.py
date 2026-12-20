@@ -10,7 +10,12 @@ def make_reranker(settings: Settings) -> Reranker:
     """Build the reranker matching `settings.embedder`: the offline fake for `hash`."""
     if settings.embedder == "hash":
         return OverlapReranker()
-    return FastReranker(settings.reranker_model)
+    return FastReranker(
+        settings.reranker_model,
+        threads=settings.reranker_threads,
+        batch_size=settings.reranker_batch_size,
+        max_length=settings.reranker_max_length,
+    )
 
 
 __all__ = ["FastReranker", "OverlapReranker", "Reranker", "make_reranker"]
