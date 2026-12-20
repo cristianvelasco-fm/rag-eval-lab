@@ -251,8 +251,8 @@ make test               # full suite against a separate rag_test database (needs
 
 Shipped releases are listed in the [changelog](CHANGELOG.md).
 
-- **v0.4.0:** extractive `/answer` endpoint with an evidence evaluation; per-stage tracing.
-- **Later:** optional local generator (Ollama); a second dataset with long documents, where chunking and reranking may behave differently, tied back to the measured SciFact results.
+- **v0.5.0:** a fast PR CI, with the full SciFact evaluation moved to a nightly or manual workflow with a cached index; a reranker latency and quality sweep (batch size, ONNX threads, input truncation, rerank depth).
+- **Later:** production readiness (API keys, rate limiting, structured logs, Prometheus metrics, a published container image); optional local generator (Ollama); a second dataset with long documents, where chunking and reranking may behave differently, tied back to the measured SciFact results.
 
 ## Dataset and licenses
 
