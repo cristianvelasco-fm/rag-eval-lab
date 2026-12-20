@@ -1,6 +1,9 @@
 # Full stack: db -> migrate -> seed -> api. `docker compose up -d --build --wait`.
 x-app-env: &app-env
   RAG_DATABASE_URL: postgresql+asyncpg://rag:rag@db:5432/rag
+  # Tracing is off unless asked for; see the `tracing` profile below.
+  RAG_TRACING: ${RAG_TRACING:-none}
+  RAG_OTLP_ENDPOINT: ${RAG_OTLP_ENDPOINT:-}
 
 services:
   db:
@@ -64,6 +67,14 @@ services:
       timeout: 5s
       retries: 20
       start_period: 30s
+
+  jaeger:
+    # Optional trace viewer, started only with `--profile tracing`. Pinned like the database image.
+    image: jaegertracing/all-in-one:1.76.0
+    profiles: ["tracing"]
+    ports:
+      - "${RAG_JAEGER_UI_PORT:-16686}:16686"
+      - "${RAG_OTLP_PORT:-4318}:4318"
 
 volumes:
   pgdata:

@@ -159,6 +159,24 @@ curl -s localhost:8000/answer -H 'content-type: application/json' \
 
 The `similarity` extractor (default) picks the sentences whose embedding is closest to the query, and `lead` takes the first sentences of the best documents as a baseline. The sentences are shown in the order of document rank and position, and a sentence that appears in two documents is quoted once. The offsets index the text stored in `documents.text`, so `text[start:end]` is the cited sentence. An index built before this field existed answers `409` until it is re-ingested (`make index`), which fills the text without embedding anything again ([ADR-0010](docs/adr/0010-extractive-answers-from-document-text.md)).
 
+## Tracing
+
+Every `POST /search` and `POST /answer` response carries a `Server-Timing` header with the time of each stage, with no setup:
+
+```text
+server-timing: bm25;dur=3.56, embed;dur=5.21, dense;dur=5.36, fuse;dur=0.38, load_text;dur=3.96, extract;dur=573.82
+```
+
+The stages are `bm25` or `ts_rank`, `embed`, `dense`, `fuse`, `rerank` (only for `hybrid_linear_rerank`), and for `/answer` also `load_text` and `extract`. The example is the first `/answer` after the API started, and its `extract` stage, which embeds the candidate sentences on a CPU, dominates; later requests are not guaranteed to match it.
+
+To also export them as OpenTelemetry spans, one root span per request with a child span per stage, set `RAG_TRACING` to `console` (print the spans) or `otlp` (send them over OTLP/HTTP to `RAG_OTLP_ENDPOINT`, for example `http://localhost:4318`). The default is `none`: nothing is exported. To see the traces, start the optional Jaeger service next to the stack and open http://localhost:16686:
+
+```bash
+RAG_TRACING=otlp RAG_OTLP_ENDPOINT=http://jaeger:4318 docker compose --profile tracing up -d --build --wait
+```
+
+Jaeger is not part of the default stack or of CI ([ADR-0012](docs/adr/0012-opentelemetry-tracing.md)).
+
 ## API
 
 | Endpoint | Description |
@@ -169,7 +187,7 @@ The `similarity` extractor (default) picks the sentences whose embedding is clos
 | `GET /healthz` | Liveness. Always `200 {"status": "ok"}`. |
 | `GET /readyz` | Readiness: checks the database with a 2 s timeout. `200` when ready, `503` when not. |
 
-Errors: `404` for an unknown index, `409` from `/answer` when a retrieved document has no stored text (re-ingest the index), `422` for invalid input (unknown strategy, blank query, `k` out of range, unknown fields), `503` from `/readyz` when the database is unreachable. Interactive documentation is served by FastAPI at `/docs`.
+Both search and answer responses include the `Server-Timing` header described in [Tracing](#tracing). Errors: `404` for an unknown index, `409` from `/answer` when a retrieved document has no stored text (re-ingest the index), `422` for invalid input (unknown strategy, blank query, `k` out of range, unknown fields), `503` from `/readyz` when the database is unreachable. Interactive documentation is served by FastAPI at `/docs`.
 
 ## Architecture
 
@@ -205,6 +223,7 @@ More detail in [docs/architecture.md](docs/architecture.md).
 | [0009](docs/adr/0009-cross-encoder-reranker.md) | Small CPU cross-encoder over the hybrid linear top 100; latency kept out of the gate |
 | [0010](docs/adr/0010-extractive-answers-from-document-text.md) | Extractive answers quoted from the stored document text, with verifiable citations |
 | [0011](docs/adr/0011-answer-evaluation-against-scifact-rationales.md) | Answers scored per sentence against SciFact's annotated evidence, with a retrieval ceiling and a gate on F1 |
+| [0012](docs/adr/0012-opentelemetry-tracing.md) | Per-stage OpenTelemetry spans and `Server-Timing`, exporter off by default, Jaeger optional |
 
 The full index is in [docs/adr/README.md](docs/adr/README.md).
 
@@ -232,7 +251,7 @@ make test               # full suite against a separate rag_test database (needs
 
 Shipped releases are listed in the [changelog](CHANGELOG.md).
 
-- **v0.4.0:** extractive `/answer` endpoint with an evidence evaluation; tracing.
+- **v0.4.0:** extractive `/answer` endpoint with an evidence evaluation; per-stage tracing.
 - **Later:** optional local generator (Ollama); a second dataset with long documents, where chunking and reranking may behave differently, tied back to the measured SciFact results.
 
 ## Dataset and licenses

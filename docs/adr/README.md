@@ -15,5 +15,6 @@ Decisions are recorded in the style of Michael Nygard: Status, Context, Decision
 | [0009](0009-cross-encoder-reranker.md) | Cross-encoder reranker over the hybrid linear candidates | Accepted |
 | [0010](0010-extractive-answers-from-document-text.md) | Extractive answers from stored document text | Accepted |
 | [0011](0011-answer-evaluation-against-scifact-rationales.md) | Answer evaluation against SciFact rationales | Accepted |
+| [0012](0012-opentelemetry-tracing.md) | Per-stage tracing with OpenTelemetry and Server-Timing | Accepted |
 
 See also [architecture.md](../architecture.md) and the measured [results](../results.md).

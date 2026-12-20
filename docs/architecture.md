@@ -72,6 +72,29 @@ up to 128 words, no overlap) exist for the chunking ablation
 ([ADR-0007](adr/0007-chunking-ablation.md)). `make index` ingests all three, each into its own
 partition of `chunks`, and every profile is chunked and embedded separately.
 
+## Tracing
+
+`search()` and `answer()` run each step inside `stage(name)`: `bm25` or `ts_rank`, `embed`,
+`dense`, `fuse` and `rerank` in the search, then `load_text` and `extract` in the answer. A
+small ASGI middleware opens a root span per request and keeps the stage durations of that
+request in a context variable; it writes them as a `Server-Timing` header, so the header does
+not depend on any exporter. Outside a request, such as when the evaluation runner calls
+`search()`, `stage` does nothing.
+
+```mermaid
+flowchart LR
+    req["Request"] --> mw["Middleware: root span, stage timings"]
+    mw --> steps["stage(): bm25, embed, dense, fuse, rerank, load_text, extract"]
+    steps --> header["Server-Timing header"]
+    steps --> exp{"RAG_TRACING"}
+    exp -->|"none (default)"| off["nothing exported"]
+    exp -->|"console"| out["spans printed"]
+    exp -->|"otlp"| jaeger["OTLP/HTTP: Jaeger, optional"]
+```
+
+The `tracing` compose profile adds Jaeger all-in-one (UI on port 16686, OTLP/HTTP on 4318)
+([ADR-0012](adr/0012-opentelemetry-tracing.md)).
+
 ## Evaluation loop
 
 ```mermaid
@@ -115,6 +138,7 @@ download it again.
 | Dense retrieval | `src/rag_eval_lab/retrieve/dense.py` | pgvector HNSW, cosine |
 | Fusion | `src/rag_eval_lab/retrieve/fusion.py` | Max aggregation, RRF, linear fusion |
 | Search | `src/rag_eval_lab/retrieve/search.py` | One entry point over all strategies |
+| Tracing | `src/rag_eval_lab/tracing.py` | `stage()` timings, OpenTelemetry setup, the middleware that writes `Server-Timing` |
 | API | `src/rag_eval_lab/api/` | `POST /documents`, `POST /search`, `POST /answer`, `GET /healthz`, `GET /readyz` |
 | Evaluation | `src/rag_eval_lab/evaluation/` | Metrics, runner, report, baseline gate, chunking ablation, significance tests, reranker latency |
 | Seed | `src/rag_eval_lab/seed.py` | Demo corpus for the compose stack |

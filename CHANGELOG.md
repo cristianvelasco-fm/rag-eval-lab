@@ -34,6 +34,15 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `--no-answers` skips the answer evaluation; like `--no-ablation` it cannot be combined with
   `--write-results` or `--update-baseline`.
 
+- Per-stage tracing: `POST /search` and `POST /answer` return a `Server-Timing` header with the
+  duration of each stage (`bm25` or `ts_rank`, `embed`, `dense`, `fuse`, `rerank`, `load_text`,
+  `extract`), also with the exporter off. With `RAG_TRACING=console` or `otlp`
+  (`RAG_OTLP_ENDPOINT`) each request is exported as an OpenTelemetry trace with a span per
+  stage; the default is `none`. The root span comes from a small middleware, not from the ASGI
+  instrumentation package ([ADR-0012](docs/adr/0012-opentelemetry-tracing.md)).
+- Optional `tracing` profile in `docker-compose.yml` with a pinned Jaeger all-in-one:
+  `docker compose --profile tracing up`.
+
 ### Changed
 
 - The significance table has eight comparisons, so the Holm-adjusted p-values of the existing
