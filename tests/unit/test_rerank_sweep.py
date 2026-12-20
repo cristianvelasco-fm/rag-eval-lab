@@ -1,17 +1,22 @@
+from collections.abc import Sequence
+from pathlib import Path
+
 import pytest
 
 from rag_eval_lab.evaluation import rerank_sweep as sweep
 from rag_eval_lab.evaluation.rerank_sweep import (
     Candidates,
+    Checkpoints,
     LatencyCell,
     QualityRow,
+    checkpoint_namespace,
     pick_default,
     quality_at,
     quality_rows,
     reranked_ids,
     should_stop_grid,
     summarize_ms,
-    thread_counts,
+    thread_order,
 )
 from rag_eval_lab.rerank import OverlapReranker
 from rag_eval_lab.rerank.base import Reranker
@@ -72,13 +77,12 @@ def test_quality_rows_start_with_the_hybrid_reference() -> None:
     assert rows[0].ndcg_at_10 == pytest.approx(0.75)
 
 
-def test_summarize_ms_and_thread_counts() -> None:
+def test_summarize_ms_and_thread_order() -> None:
     p50, p95 = summarize_ms([10.0, 20.0, 30.0])
     assert p50 == 20.0
     assert p95 == pytest.approx(29.0)
-    assert thread_counts(12) == [12, 6, 4, 2, 1]
-    assert thread_counts(4) == [6, 4, 2, 1]
-    assert thread_counts(6) == [6, 4, 2, 1]
+    assert thread_order([None, 4, 6, 4]) == [None, 6, 4]
+    assert thread_order([1, 2, 12]) == [12, 2, 1]
 
 
 def test_should_stop_grid_only_when_clearly_slower() -> None:
@@ -127,7 +131,9 @@ def test_run_sweep_end_to_end_with_a_stub_reranker() -> None:
     def factory(threads: int | None, max_length: int | None, batch_size: int) -> Reranker:
         return OverlapReranker()
 
-    quality, grids, depth_cells, choice, best = sweep.run_sweep(factory, CANDS, QRELS, 4, 2)
+    quality, grids, depth_cells, choice, best = sweep.run_sweep(
+        factory, CANDS, QRELS, 2, (None, 4), (32, 64)
+    )
     assert len(quality) == 1 + len(sweep.QUALITY_LENGTHS) * len(sweep.DEPTHS)
     assert set(grids) == set(sweep.LATENCY_LENGTHS)
     assert len(depth_cells) == len(sweep.QUALITY_LENGTHS) * len(sweep.DEPTHS)
@@ -157,3 +163,87 @@ def test_cli_requires_hardware_with_output(capsys: pytest.CaptureFixture[str]) -
         sweep.main(["--output", "x.md"])
     assert exc.value.code == 2
     assert "--hardware" in capsys.readouterr().err
+
+
+def test_checkpoint_round_trip(tmp_path: Path) -> None:
+    store = Checkpoints(tmp_path, "ns")
+    params = {"max_length": 256, "queries": "abc"}
+    assert store.get("quality", params) is None
+    store.put("quality", params, [[0.5, -1.25], [3.0]])
+    assert store.get("quality", params) == [[0.5, -1.25], [3.0]]
+    # Another kind or other parameters never see it.
+    assert store.get("latency", params) is None
+    assert store.get("quality", {**params, "max_length": 128}) is None
+    # A new store over the same directory and namespace resumes.
+    assert Checkpoints(tmp_path, "ns").get("quality", params) == [[0.5, -1.25], [3.0]]
+
+
+def test_checkpoint_is_not_reused_for_another_namespace(tmp_path: Path) -> None:
+    params = {"max_length": 512}
+    Checkpoints(tmp_path, "model-a").put("quality", params, [[1.0]])
+    assert Checkpoints(tmp_path, "model-b").get("quality", params) is None
+
+
+def test_checkpoint_with_a_mismatched_key_or_corrupt_content_is_ignored(tmp_path: Path) -> None:
+    store = Checkpoints(tmp_path, "ns")
+    params = {"max_length": 512}
+    store.put("quality", params, [[1.0]])
+    path = store.path("quality", params)
+    assert path is not None
+    path.write_text('{"key": {"namespace": "other"}, "data": [[1.0]]}', encoding="utf-8")
+    assert store.get("quality", params) is None
+    path.write_text("not json", encoding="utf-8")
+    assert store.get("quality", params) is None
+
+
+def test_fresh_ignores_checkpoints_but_still_writes_them(tmp_path: Path) -> None:
+    params = {"max_length": 512}
+    Checkpoints(tmp_path, "ns").put("quality", params, [[1.0]])
+    fresh = Checkpoints(tmp_path, "ns", fresh=True)
+    assert fresh.get("quality", params) is None
+    fresh.put("quality", params, [[2.0]])
+    assert Checkpoints(tmp_path, "ns").get("quality", params) == [[2.0]]
+
+
+def test_no_directory_means_no_checkpoints() -> None:
+    store = Checkpoints(None, "ns")
+    store.put("quality", {}, [[1.0]])
+    assert store.get("quality", {}) is None
+
+
+def test_namespace_depends_on_model_dataset_index_and_queries() -> None:
+    base = checkpoint_namespace("m", "scifact", "fixed-256", ["1", "2"])
+    assert base == checkpoint_namespace("m", "scifact", "fixed-256", ["1", "2"])
+    assert base != checkpoint_namespace("m2", "scifact", "fixed-256", ["1", "2"])
+    assert base != checkpoint_namespace("m", "nfcorpus", "fixed-256", ["1", "2"])
+    assert base != checkpoint_namespace("m", "scifact", "fixed-128", ["1", "2"])
+    assert base != checkpoint_namespace("m", "scifact", "fixed-256", ["1", "3"])
+
+
+class _CountingReranker:
+    name = "counting"
+
+    def __init__(self) -> None:
+        self.calls = 0
+
+    def rerank(self, query: str, texts: Sequence[str]) -> list[float]:
+        self.calls += 1
+        return [float(len(t)) for t in texts]
+
+
+def test_a_second_run_resumes_from_the_checkpoints(tmp_path: Path) -> None:
+    counter = _CountingReranker()
+
+    def factory(threads: int | None, max_length: int | None, batch_size: int) -> Reranker:
+        return counter
+
+    args = (factory, CANDS, QRELS, 2, (None, 4), (32,))
+    first = sweep.run_sweep(*args, store=Checkpoints(tmp_path, "ns"))
+    calls = counter.calls
+    assert calls > 0
+    second = sweep.run_sweep(*args, store=Checkpoints(tmp_path, "ns"))
+    assert counter.calls == calls  # nothing was scored or timed again
+    assert second[0] == first[0]
+    assert second[3] == first[3]
+    sweep.run_sweep(*args, store=Checkpoints(tmp_path, "ns", fresh=True))
+    assert counter.calls > calls

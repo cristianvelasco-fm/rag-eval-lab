@@ -11,16 +11,19 @@ import argparse
 import asyncio
 import datetime
 import gc
+import hashlib
 import io
+import json
 import os
 import platform
 import subprocess
 import sys
 import time
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from importlib.metadata import version
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 
@@ -39,8 +42,13 @@ DEPTHS = (100, 50, 30, 20, 10)
 MODEL_MAX_LENGTH = 512
 QUALITY_LENGTHS = (512, 256, 128)
 LATENCY_LENGTHS = (512, 256)
-BATCH_SIZES = (16, 32, 64, 100)
-LATENCY_QUERIES = 50
+# The default latency grid is small on purpose: every cell is minutes of CPU time. `None` is the
+# runtime's own thread choice, the setting before the sweep. Wider grids go through the flags.
+THREADS: tuple[int | None, ...] = (None, 6, 4)
+BATCH_SIZES = (32, 64)
+LATENCY_QUERIES = 20
+DEFAULT_CHECKPOINTS = Path("evals/reports")
+CHECKPOINT_VERSION = 1
 # Two nDCG@10 values closer than this are treated as equal, and the cheaper one wins.
 TOLERANCE = 0.005
 # A thread count whose best p50 is this many times the best so far ends the grid for that length.
@@ -92,9 +100,14 @@ class Choice:
     p50_ms: float
 
 
-def thread_counts(cpus: int) -> list[int]:
-    """The thread counts of the grid, largest first, without duplicates."""
-    return sorted({1, 2, 4, 6, cpus}, reverse=True)
+def thread_order(threads: Sequence[int | None]) -> list[int | None]:
+    """The grid's thread settings without duplicates: the runtime default first, then largest first.
+
+    The default stands for the runtime's own choice (all cores), so it counts as the largest.
+    """
+    numbers = sorted({t for t in threads if t is not None}, reverse=True)
+    ordered: list[int | None] = [None] if None in threads else []
+    return ordered + list(numbers)
 
 
 def reranked_ids(doc_ids: Sequence[str], scores: Sequence[float], depth: int) -> list[str]:
@@ -195,6 +208,66 @@ def should_stop_grid(best_here_ms: float, best_so_far_ms: float | None) -> bool:
     return best_so_far_ms is not None and best_here_ms > SKIP_FACTOR * best_so_far_ms
 
 
+def digest(*parts: object) -> str:
+    """A short stable hash of JSON-serialisable parts."""
+    text = json.dumps(parts, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
+
+
+def checkpoint_namespace(model: str, dataset: str, index: str, query_ids: Sequence[str]) -> str:
+    """Identifies the inputs of a sweep: the model, the dataset, the index and the queries."""
+    return digest(model, dataset, index, list(query_ids))
+
+
+class Checkpoints:
+    """JSON files that let an interrupted sweep resume, one per quality pass or latency cell.
+
+    A file holds its key (namespace, kind and parameters) next to the data. It is reused only
+    when the key matches, so a change of model, dataset, queries or setting never picks up a
+    stale result. With `fresh` nothing is read, and results are still written.
+    """
+
+    def __init__(self, directory: Path | None, namespace: str, fresh: bool = False) -> None:
+        self._directory = directory
+        self._namespace = namespace
+        self._fresh = fresh
+
+    def _key(self, kind: str, params: Mapping[str, Any]) -> dict[str, Any]:
+        return {
+            "version": CHECKPOINT_VERSION,
+            "namespace": self._namespace,
+            "kind": kind,
+            "params": dict(params),
+        }
+
+    def path(self, kind: str, params: Mapping[str, Any]) -> Path | None:
+        if self._directory is None:
+            return None
+        name = f"rerank-sweep-{self._namespace}-{kind}-{digest(dict(params))}.json"
+        return self._directory / name
+
+    def get(self, kind: str, params: Mapping[str, Any]) -> Any | None:
+        """The saved data for this key; None when absent, for another key or unreadable."""
+        path = self.path(kind, params)
+        if self._fresh or path is None or not path.is_file():
+            return None
+        try:
+            saved = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+        if not isinstance(saved, dict) or saved.get("key") != self._key(kind, params):
+            return None
+        return saved.get("data")
+
+    def put(self, kind: str, params: Mapping[str, Any], data: Any) -> None:
+        path = self.path(kind, params)
+        if path is None:
+            return
+        path.parent.mkdir(parents=True, exist_ok=True)
+        text = json.dumps({"key": self._key(kind, params), "data": data}) + "\n"
+        path.write_text(text, encoding="utf-8")
+
+
 def _fmt_ms(value: float) -> str:
     return f"{value:,.0f}"
 
@@ -203,6 +276,10 @@ def _length(max_length: int | None) -> str:
     if max_length is None:
         return "none (hybrid linear)"
     return f"{max_length} (model limit)" if max_length == MODEL_MAX_LENGTH else str(max_length)
+
+
+def _labels(threads: Sequence[int | None]) -> str:
+    return ", ".join("default" if t is None else str(t) for t in threads)
 
 
 def render_quality(rows: Sequence[QualityRow]) -> str:
@@ -218,15 +295,19 @@ def render_quality(rows: Sequence[QualityRow]) -> str:
 
 
 def render_grid(
-    cells: Sequence[LatencyCell], max_length: int, threads: Sequence[int | None], skipped: set[int]
+    cells: Sequence[LatencyCell],
+    max_length: int,
+    threads: Sequence[int | None],
+    skipped: set[int],
+    batch_sizes: Sequence[int],
 ) -> str:
     """One table per input length: threads in rows, batch sizes in columns, `p50 / p95` in ms."""
-    header = "| Threads | " + " | ".join(f"batch {b}" for b in BATCH_SIZES) + " |"
-    lines = [header, "| --- | " + " | ".join("---:" for _ in BATCH_SIZES) + " |"]
+    header = "| Threads | " + " | ".join(f"batch {b}" for b in batch_sizes) + " |"
+    lines = [header, "| --- | " + " | ".join("---:" for _ in batch_sizes) + " |"]
     for t in threads:
         label = "default" if t is None else str(t)
         row = []
-        for b in BATCH_SIZES:
+        for b in batch_sizes:
             match = [
                 c
                 for c in cells
@@ -266,6 +347,8 @@ class Setup:
     latency_queries: int
     cpus: int
     runtime_s: float
+    threads: Sequence[int | None] = THREADS
+    batch_sizes: Sequence[int] = BATCH_SIZES
 
 
 def render_page(
@@ -310,6 +393,9 @@ def render_page(
         f"- **Corpus:** SciFact, index `{setup.index}`; {setup.queries} test queries for "
         f"quality, the first {setup.latency_queries} by id for latency",
         f"- **CPU threads available:** {setup.cpus}",
+        f"- **Latency grid:** threads {_labels(setup.threads)} by batch size "
+        f"{', '.join(str(b) for b in setup.batch_sizes)}, {setup.latency_queries} queries "
+        "per cell",
         f"- **Sweep run time:** {setup.runtime_s / 60:.1f} min",
         "",
         "## Quality",
@@ -326,14 +412,14 @@ def render_page(
         "",
         f"Cross-encoder time for 100 candidates per query, `p50 / p95` in milliseconds over "
         f"{setup.latency_queries} queries, after one untimed warm-up call. `default` is "
-        "`threads=None`, the setting before this sweep (batch 64).",
+        "`threads=None`, which leaves the choice to the runtime, as before this sweep.",
     ]
     for max_length, (cells, threads, skipped) in grids.items():
         out += [
             "",
             f"### max_length {max_length}",
             "",
-            render_grid(cells, max_length, threads, skipped),
+            render_grid(cells, max_length, threads, skipped, setup.batch_sizes),
         ]
         if skipped:
             out += [
@@ -373,7 +459,19 @@ def render_page(
         "warm-up call. Percentiles use linear interpolation between closest ranks. A "
         "configuration builds a fresh model session, because the thread count is fixed when "
         "the model loads.",
-        "- **Grid pruning.** Thread counts run from the largest down. When the best p50 of a "
+        "- **Grid size.** The default grid is small (threads "
+        f"{_labels(setup.threads)}, batch sizes {', '.join(str(b) for b in setup.batch_sizes)}, "
+        f"{setup.latency_queries} queries per cell, two input lengths) because every cell "
+        "costs minutes of CPU time on a laptop, and a latency number is only meaningful on an "
+        "otherwise idle machine: with other processes running or memory pressure the same "
+        "configuration can take almost twice as long. `--threads`, `--batch-sizes` and "
+        "`--latency-queries` widen it.",
+        "- **Resuming.** Each quality pass and each latency cell is saved as it finishes and "
+        "reused by a later run with the same model, dataset, index and queries "
+        "(`--fresh` ignores them), so an interrupted sweep continues instead of starting "
+        "over.",
+        "- **Grid pruning.** The default setting runs first, then thread counts from the largest "
+        "down. When the best p50 of a "
         f"thread count is more than {SKIP_FACTOR:g} times the best so far for that length, "
         "the smaller counts are skipped and listed above.",
         "- **Selection rule.** Among the reranked rows (depth 1 or more), keep those whose "
@@ -416,6 +514,10 @@ def _positive(value: str) -> int:
     return number
 
 
+def _threads(value: str) -> int | None:
+    return None if value == "default" else _positive(value)
+
+
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="python -m rag_eval_lab.evaluation.rerank_sweep",
@@ -431,8 +533,34 @@ def _build_parser() -> argparse.ArgumentParser:
         "--max-queries", type=_positive, help="quality pass over the first N queries only"
     )
     parser.add_argument(
-        "--latency-queries", type=_positive, default=LATENCY_QUERIES, help="queries timed per cell"
+        "--latency-queries",
+        type=_positive,
+        default=LATENCY_QUERIES,
+        help=f"queries timed per cell (default {LATENCY_QUERIES})",
     )
+    parser.add_argument(
+        "--threads",
+        nargs="+",
+        type=_threads,
+        default=list(THREADS),
+        metavar="N",
+        help="thread settings of the latency grid: integers or 'default' (the runtime's choice)",
+    )
+    parser.add_argument(
+        "--batch-sizes",
+        nargs="+",
+        type=_positive,
+        default=list(BATCH_SIZES),
+        metavar="N",
+        help="batch sizes of the latency grid",
+    )
+    parser.add_argument(
+        "--checkpoint-dir",
+        type=Path,
+        default=DEFAULT_CHECKPOINTS,
+        help="where finished passes and cells are saved so that a sweep can resume",
+    )
+    parser.add_argument("--fresh", action="store_true", help="ignore saved checkpoints")
     return parser
 
 
@@ -485,8 +613,23 @@ def _time_cell(
     threads: int | None,
     batch_size: int,
     depth: int,
+    store: Checkpoints | None = None,
 ) -> LatencyCell:
-    """Time the cross-encoder on the first `depth` candidates of each query, after a warm-up."""
+    """Time the cross-encoder on the first `depth` candidates of each query, after a warm-up.
+
+    A cell already in `store` is returned without timing anything.
+    """
+    params = {
+        "max_length": max_length,
+        "threads": threads,
+        "batch_size": batch_size,
+        "depth": depth,
+        "queries": digest([c.query_id for c in candidates]),
+    }
+    if store is not None:
+        saved = store.get("latency", params)
+        if saved is not None:
+            return LatencyCell(**saved)
     reranker.rerank(candidates[0].query, candidates[0].texts[:depth])
     durations: list[float] = []
     for cand in candidates:
@@ -495,45 +638,35 @@ def _time_cell(
         reranker.rerank(cand.query, texts)
         durations.append((time.perf_counter() - started) * 1000)
     p50, p95 = summarize_ms(durations)
-    return LatencyCell(max_length, threads, batch_size, depth, p50, p95, len(durations))
+    cell = LatencyCell(max_length, threads, batch_size, depth, p50, p95, len(durations))
+    if store is not None:
+        store.put("latency", params, asdict(cell))
+    return cell
 
 
 def _latency_grid(
-    factory: RerankerFactory, candidates: Sequence[Candidates], max_length: int, cpus: int
+    factory: RerankerFactory,
+    candidates: Sequence[Candidates],
+    max_length: int,
+    threads: Sequence[int | None],
+    batch_sizes: Sequence[int],
+    store: Checkpoints | None = None,
 ) -> tuple[list[LatencyCell], list[int | None], set[int]]:
     """Run the threads by batch grid for one length; return its cells, rows and skipped threads."""
     limit = None if max_length == MODEL_MAX_LENGTH else max_length
     cells: list[LatencyCell] = []
-    threads_all = thread_counts(cpus)
-    rows: list[int | None] = [None, *threads_all]
+    rows = thread_order(threads)
     skipped: set[int] = set()
-    # The setting in force before the sweep, as a reference row (default threads, batch 64).
-    reference = factory(None, limit, 64)
-    cells.append(
-        _time_cell(
-            reranker=reference,
-            candidates=candidates,
-            max_length=max_length,
-            threads=None,
-            batch_size=64,
-            depth=100,
-        )
-    )
-    print(
-        f"  max_length {max_length} threads default batch 64: p50 {cells[-1].p50_ms:.0f} ms",
-        flush=True,
-    )
-    del reference
-    gc.collect()
     best_so_far: float | None = None
-    for i, threads in enumerate(threads_all):
+    for i, setting in enumerate(rows):
         here: list[LatencyCell] = []
-        for batch in BATCH_SIZES:
-            reranker = factory(threads, limit, batch)
-            cell = _time_cell(reranker, candidates, max_length, threads, batch, 100)
+        for batch in batch_sizes:
+            reranker = factory(setting, limit, batch)
+            cell = _time_cell(reranker, candidates, max_length, setting, batch, 100, store)
             here.append(cell)
+            label = "default" if setting is None else setting
             print(
-                f"  max_length {max_length} threads {threads} batch {batch}: "
+                f"  max_length {max_length} threads {label} batch {batch}: "
                 f"p50 {cell.p50_ms:.0f} ms, p95 {cell.p95_ms:.0f} ms",
                 flush=True,
             )
@@ -542,7 +675,7 @@ def _latency_grid(
         cells += here
         best_here = best_cell(here).p50_ms
         if should_stop_grid(best_here, best_so_far):
-            skipped = set(threads_all[i + 1 :])
+            skipped = {t for t in rows[i + 1 :] if t is not None}
             break
         best_so_far = best_here if best_so_far is None else min(best_so_far, best_here)
     return cells, rows, skipped
@@ -559,8 +692,10 @@ def run_sweep(
     factory: RerankerFactory,
     candidates: Sequence[Candidates],
     qrels: Mapping[str, Qrels],
-    cpus: int,
     latency_queries: int,
+    threads: Sequence[int | None] = THREADS,
+    batch_sizes: Sequence[int] = BATCH_SIZES,
+    store: Checkpoints | None = None,
 ) -> tuple[
     list[QualityRow],
     dict[int, tuple[list[LatencyCell], list[int | None], set[int]]],
@@ -568,12 +703,23 @@ def run_sweep(
     Choice,
     dict[int, LatencyCell],
 ]:
-    """Run both passes; return the quality rows, grids, depth cells, the choice and best cells."""
+    """Run both passes; return the quality rows, grids, depth cells, the choice and best cells.
+
+    Finished quality passes and latency cells are read from and written to `store`.
+    """
     scores_by_length: dict[int, list[list[float]]] = {}
     for max_length in QUALITY_LENGTHS:
+        params = {"max_length": max_length, "queries": digest([c.query_id for c in candidates])}
+        saved = store.get("quality", params) if store is not None else None
+        if saved is not None:
+            print(f"quality: max_length {max_length} (checkpoint)", flush=True)
+            scores_by_length[max_length] = saved
+            continue
         print(f"quality: max_length {max_length}", flush=True)
         limit = None if max_length == MODEL_MAX_LENGTH else max_length
         scores_by_length[max_length] = _score_all(factory(None, limit, 64), candidates)
+        if store is not None:
+            store.put("quality", params, scores_by_length[max_length])
         gc.collect()
     quality = quality_rows(candidates, qrels, scores_by_length)
 
@@ -582,9 +728,8 @@ def run_sweep(
     best: dict[int, LatencyCell] = {}
     for max_length in LATENCY_LENGTHS:
         print(f"latency grid: max_length {max_length}", flush=True)
-        grids[max_length] = _latency_grid(factory, sample, max_length, cpus)
-        measured = [c for c in grids[max_length][0] if c.threads is not None]
-        best[max_length] = best_cell(measured)
+        grids[max_length] = _latency_grid(factory, sample, max_length, threads, batch_sizes, store)
+        best[max_length] = best_cell(grids[max_length][0])
 
     depth_cells: list[LatencyCell] = []
     p50: dict[tuple[int, int], float] = {}
@@ -596,7 +741,7 @@ def run_sweep(
         reranker = factory(source.threads, limit, source.batch_size)
         for depth in DEPTHS:
             cell = _time_cell(
-                reranker, sample, max_length, source.threads, source.batch_size, depth
+                reranker, sample, max_length, source.threads, source.batch_size, depth, store
             )
             depth_cells.append(cell)
             p50[(max_length, depth)] = cell.p50_ms
@@ -634,12 +779,21 @@ def main(argv: Sequence[str] | None = None) -> int:
     gc.collect()
 
     cpus = os.cpu_count() or 1
+    namespace = checkpoint_namespace(
+        f"{settings.reranker_model}@fastembed-{version('fastembed')}",
+        name,
+        args.index,
+        [c.query_id for c in candidates],
+    )
+    store = Checkpoints(args.checkpoint_dir, namespace, fresh=args.fresh)
     quality, grids, depth_cells, choice, best = run_sweep(
         _make_factory(settings.reranker_model),
         candidates,
         dataset.qrels,
-        cpus,
         args.latency_queries,
+        args.threads,
+        args.batch_sizes,
+        store,
     )
     runtime = time.perf_counter() - started
     chosen = best_for(best, choice.max_length)
@@ -660,6 +814,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             latency_queries=min(args.latency_queries, len(candidates)),
             cpus=cpus,
             runtime_s=runtime,
+            threads=thread_order(args.threads),
+            batch_sizes=args.batch_sizes,
         )
         args.output.parent.mkdir(parents=True, exist_ok=True)
         args.output.write_text(
