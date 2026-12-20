@@ -31,7 +31,7 @@ flowchart LR
         lex_ts --> agg
         dense --> agg
         agg --> fusion["Fusion: RRF k=60 or linear alpha=0.5"]
-        fusion --> rerank["Cross-encoder rescoring of the top 100 hybrid linear documents"]
+        fusion --> rerank["Cross-encoder rescoring of the top 10 of the 100 hybrid linear documents"]
         fusion --> results["Top k documents with snippet"]
         rerank --> results
     end
@@ -49,9 +49,11 @@ flowchart LR
 
 A request names one strategy: `bm25`, `ts_rank`, `dense`, `hybrid_rrf`, `hybrid_linear` or
 `hybrid_linear_rerank`. Single-retriever strategies skip fusion; the hybrids fuse BM25 with
-the dense list. `hybrid_linear_rerank` takes the top 100 documents of `hybrid_linear`, scores
-each (query, best chunk text) pair with a small cross-encoder and reorders them by that score
-([ADR-0009](adr/0009-cross-encoder-reranker.md)). It reorders the same 100 documents, so its
+the dense list. `hybrid_linear_rerank` takes the 100 documents of `hybrid_linear`, scores
+the first `RAG_RERANK_DEPTH` of them (default 10) as (query, best chunk text) pairs, cut at
+`RAG_RERANKER_MAX_LENGTH` tokens (default 256), with a small cross-encoder and reorders those by
+that score; the rest keep their hybrid order ([ADR-0009](adr/0009-cross-encoder-reranker.md),
+[ADR-0014](adr/0014-reranker-configuration.md)). It reorders the same 100 documents, so its
 recall is that of `hybrid_linear`; the cost is the extra scoring time per query.
 
 `POST /answer` runs the chosen strategy, reads the stored text of the top `k_docs` documents
