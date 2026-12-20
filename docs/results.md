@@ -2,7 +2,7 @@
 
 # Retrieval results
 
-Dataset `scifact` (300 queries), index `fixed-256` (256-word windows, 32-word overlap), embedding model `BAAI/bge-small-en-v1.5@fastembed-0.10.0`, pg_search 0.28.2. Each method retrieves the top 100 chunks; a document's score is the maximum over its chunks. Hybrid RRF uses k=60; hybrid linear uses min-max normalisation with weight 0.5 on the dense score. The reranked row rescores the top 100 hybrid linear documents with the cross-encoder `Xenova/ms-marco-MiniLM-L-6-v2@fastembed-0.10.0`, using each document's best chunk; it reorders the same 100 documents, so its Recall@100 equals the hybrid linear row. Latency is not part of this page.
+Dataset `scifact` (300 queries), index `fixed-256` (256-word windows, 32-word overlap), embedding model `BAAI/bge-small-en-v1.5@fastembed-0.10.0`, pg_search 0.28.2. Each method retrieves the top 100 chunks; a document's score is the maximum over its chunks. Hybrid RRF uses k=60; hybrid linear uses min-max normalisation with weight 0.5 on the dense score. The reranked row rescores the top 10 of the 100 hybrid linear documents with the cross-encoder `Xenova/ms-marco-MiniLM-L-6-v2@fastembed-0.10.0+max_length=256`, using each document's best chunk; it reorders the same 100 documents, so its Recall@100 equals the hybrid linear row. Latency is not part of this page.
 
 | Strategy | nDCG@10 | MRR@10 | Recall@100 |
 | --- | --- | --- | --- |
@@ -11,7 +11,7 @@ Dataset `scifact` (300 queries), index `fixed-256` (256-word windows, 32-word ov
 | Dense (bge-small) | 0.719 | 0.684 | 0.947 |
 | Hybrid RRF | 0.737 | 0.706 | 0.962 |
 | Hybrid linear α=0.5 | 0.744 | 0.714 | 0.962 |
-| Hybrid linear + reranker (MiniLM-L6) | 0.687 | 0.654 | 0.962 |
+| Hybrid linear + reranker (MiniLM-L6, top 10, 256 tokens) | 0.715 | 0.677 | 0.962 |
 
 ## Chunking ablation
 
@@ -44,7 +44,7 @@ Paired sign-flip randomisation test over the 300 per-query nDCG@10 scores (the a
 | BM25 vs Dense | +0.028 | 0.0958 | 0.4790 |
 | Dense vs Hybrid RRF | +0.018 | 0.1375 | 0.5499 |
 | Hybrid RRF vs Hybrid linear | +0.007 | 0.3873 | 1.0000 |
-| Hybrid linear vs + reranker | -0.057 | 0.0001 | 0.0008 |
+| Hybrid linear vs + reranker | -0.029 | 0.0047 | 0.0282 |
 | Answer: lead vs similarity | +0.252 | 0.0001 | 0.0008 |
 | Chunking: fixed-256 vs fixed-128 | -0.004 | 0.5798 | 1.0000 |
 | Chunking: fixed-256 vs sentence-128 | -0.002 | 0.7490 | 1.0000 |
@@ -55,7 +55,7 @@ Paired sign-flip randomisation test over the 300 per-query nDCG@10 scores (the a
 make index && make eval
 ```
 
-Commit `d29ec89`, generated 2026-12-20T00:02:44Z.
+Commit `bb94a71`, generated 2026-12-20T16:43:55Z.
 
 ## Attribution
 

@@ -2,7 +2,7 @@
   "dataset": "scifact",
   "index": "fixed-256",
   "embedder": "BAAI/bge-small-en-v1.5@fastembed-0.10.0",
-  "reranker": "Xenova/ms-marco-MiniLM-L-6-v2@fastembed-0.10.0",
+  "reranker": "Xenova/ms-marco-MiniLM-L-6-v2@fastembed-0.10.0+max_length=256",
   "metric": "ndcg@10",
   "tolerance": 0.01,
   "rows": {
@@ -11,7 +11,7 @@
     "dense": 0.7192,
     "hybrid_rrf": 0.7373,
     "hybrid_linear": 0.7442,
-    "hybrid_linear_rerank": 0.6871
+    "hybrid_linear_rerank": 0.7155
   },
   "ablation": {
     "fixed-128": 0.7398,
