@@ -16,5 +16,9 @@
   "ablation": {
     "fixed-128": 0.7398,
     "sentence-128": 0.7417
+  },
+  "answer": {
+    "similarity": 0.3482,
+    "lead": 0.0959
   }
 }

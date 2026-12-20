@@ -23,17 +23,29 @@ Hybrid linear α=0.5, the best strategy above, on each chunking profile. Same co
 | `fixed-128` | 128-word windows, 16-word overlap | 0.740 | 0.712 | 0.962 |
 | `sentence-128` | whole sentences packed up to 128 words, no overlap | 0.742 | 0.709 | 0.957 |
 
+## Answer evidence
+
+Extractive answers of at most 3 sentences from the top 5 documents of Hybrid linear α=0.5, scored against the evidence sentences that SciFact annotates. Only the 188 of 300 queries that have evidence are scored. An extracted sentence hits an evidence sentence of the same document when they overlap by at least 50% of the shorter of the two. Precision is the share of extracted sentences that hit evidence, recall the share of evidence sentences hit, and evidence hit the share of queries with at least one hit. Citation validity is the share of answers whose citations all point into a retrieved document and quote it exactly; it must be 1.000.
+
+| Extractor | Precision | Recall | F1 | Evidence hit | Citation validity |
+| --- | --- | --- | --- | --- | --- |
+| `similarity` | 0.285 | 0.535 | 0.348 | 0.697 | 1.000 |
+| `lead` | 0.078 | 0.147 | 0.096 | 0.202 | 1.000 |
+
+Retrieval ceiling: 0.941 of the 188 queries have an evidence sentence in a document of the top 5, so no extractor can reach a higher evidence hit. Answers are capped at 3 sentences, so recall cannot reach 1 when a query has more evidence sentences.
+
 ## Significance
 
-Paired sign-flip randomisation test over the 300 per-query nDCG@10 scores, 10,000 permutations, fixed seed; p (Holm) is adjusted across the 7 comparisons shown. Δ is the second minus the first; a difference is called significant when p (Holm) < 0.05, a convention, not a finding.
+Paired sign-flip randomisation test over the 300 per-query nDCG@10 scores (the answer comparison uses the 188 per-query F1 scores), 10,000 permutations, fixed seed; p (Holm) is adjusted across the 8 comparisons shown. Δ is the second minus the first, in nDCG@10 (F1 for the answer comparison); a difference is called significant when p (Holm) < 0.05, a convention, not a finding.
 
-| Comparison | Δ nDCG@10 | p | p (Holm) |
+| Comparison | Δ | p | p (Holm) |
 | --- | --- | --- | --- |
-| ts_rank vs BM25 | +0.311 | 0.0001 | 0.0007 |
+| ts_rank vs BM25 | +0.311 | 0.0001 | 0.0008 |
 | BM25 vs Dense | +0.028 | 0.0958 | 0.4790 |
 | Dense vs Hybrid RRF | +0.018 | 0.1375 | 0.5499 |
 | Hybrid RRF vs Hybrid linear | +0.007 | 0.3873 | 1.0000 |
-| Hybrid linear vs + reranker | -0.057 | 0.0001 | 0.0007 |
+| Hybrid linear vs + reranker | -0.057 | 0.0001 | 0.0008 |
+| Answer: lead vs similarity | +0.252 | 0.0001 | 0.0008 |
 | Chunking: fixed-256 vs fixed-128 | -0.004 | 0.5798 | 1.0000 |
 | Chunking: fixed-256 vs sentence-128 | -0.002 | 0.7490 | 1.0000 |
 
@@ -43,7 +55,7 @@ Paired sign-flip randomisation test over the 300 per-query nDCG@10 scores, 10,00
 make index && make eval
 ```
 
-Commit `2afb732`, generated 2026-12-19T00:56:50Z.
+Commit `d29ec89`, generated 2026-12-20T00:02:44Z.
 
 ## Attribution
 
