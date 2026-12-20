@@ -28,6 +28,8 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Dataset downloads make 5 attempts instead of 3, with a backoff of 2, 4, 8 and 16 seconds and a
+  120 second socket timeout; checksum mismatches and non-transient HTTP errors still fail at once.
 - The `evals` CI job is replaced by `evals-mini`, which runs in seconds, so a pull request's CI
   takes about 10 minutes instead of 30 to 60. The SciFact gate no longer runs on every pull
   request ([ADR-0013](docs/adr/0013-fast-pr-ci-nightly-full-evaluation.md), amending
@@ -42,6 +44,9 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- The `docker` CI job restores the SciFact cache shared with `evals-full` and mounts it into
+  `seed` through `docker-compose.ci.yml`, so a warm cache needs no download from the BEIR host
+  ([ADR-0013](docs/adr/0013-fast-pr-ci-nightly-full-evaluation.md)).
 - `evals-full` restores the cached index: the database service gets 1 GB of shared memory and
   the restore runs without parallel index builds, which exhausted the default 64 MB
   ([ADR-0013](docs/adr/0013-fast-pr-ci-nightly-full-evaluation.md)).
