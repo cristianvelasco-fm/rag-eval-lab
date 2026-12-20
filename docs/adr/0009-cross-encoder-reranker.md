@@ -77,3 +77,7 @@ run on a CPU, and CI has to stay able to run without downloading anything for it
   grows by the reranking time; the job timeout is unchanged.
 - Latency of every strategy will be benchmarked separately; only the reranking step is timed
   here.
+- Superseded in part by [ADR-0014](0014-reranker-configuration.md): depth, input length,
+  threads and batch size are now settings, and the default rescores only the top 10 candidates
+  on at most 256 tokens. The figures above describe the original configuration (all 100
+  candidates, 512 tokens); with the new default nDCG@10 is 0.715 and the cost about 190 ms.
