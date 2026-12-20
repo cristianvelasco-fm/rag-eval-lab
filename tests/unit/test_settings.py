@@ -5,8 +5,8 @@ import pytest
 from rag_eval_lab.settings import Settings, get_settings
 
 DEFAULT_BATCH_SIZE = 64
-DEFAULT_MAX_LENGTH = None
-DEFAULT_DEPTH = 100
+DEFAULT_MAX_LENGTH = 256
+DEFAULT_DEPTH = 10
 
 
 @pytest.fixture(autouse=True)
@@ -51,7 +51,7 @@ def test_reranker_model_default_and_override(monkeypatch: pytest.MonkeyPatch) ->
     assert Settings().reranker_model == "Xenova/ms-marco-MiniLM-L-12-v2"
 
 
-def test_reranker_defaults_keep_the_model_limits(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_reranker_defaults_are_the_sweep_selection(monkeypatch: pytest.MonkeyPatch) -> None:
     for name in (
         "RAG_RERANKER_THREADS",
         "RAG_RERANKER_BATCH_SIZE",
