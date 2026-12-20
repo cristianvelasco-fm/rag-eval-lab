@@ -63,7 +63,10 @@ jobs:
           POSTGRES_DB: rag
         ports:
           - 5432:5432
+        # The default /dev/shm of a service container is 64 MB, too little for the shared memory
+        # that parallel index builds use (migration 0002 and the restore below).
         options: >-
+          --shm-size 1g
           --health-cmd "pg_isready -U rag -d rag"
           --health-interval 5s
           --health-timeout 3s
@@ -122,7 +125,10 @@ jobs:
           docker exec "$db" psql -U rag -d postgres \
             -c "DROP DATABASE rag WITH (FORCE)" \
             -c "CREATE DATABASE rag TEMPLATE template0"
-          docker exec -i "$db" pg_restore -U rag -d rag --no-owner --exit-on-error < "$INDEX_DUMP"
+          # Index builds run without parallel workers: they would need shared memory segments of
+          # about 1 GB.
+          docker exec -i -e PGOPTIONS="-c max_parallel_maintenance_workers=0" "$db" \
+            pg_restore -U rag -d rag --no-owner --exit-on-error < "$INDEX_DUMP"
       - name: Report the index source
         run: |
           if [ "${{ steps.restore.outcome }}" = "success" ]; then
