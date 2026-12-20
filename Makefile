@@ -1,9 +1,10 @@
 PYTHON ?= python
 DATABASE_URL ?= postgresql+asyncpg://rag:rag@localhost:5432/rag
 TEST_DATABASE_URL ?= postgresql+asyncpg://rag:rag@localhost:5432/rag_test
+MINI_RESULTS ?= evals/reports/results-mini.md
 
 .DEFAULT_GOAL := help
-.PHONY: help up db down demo migrate index eval baseline bench test-db test test-unit lint
+.PHONY: help up db down demo migrate index eval eval-mini baseline bench test-db test test-unit lint
 
 help: ## List the available targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F ':.*## ' '{printf "  %-10s %s\n", $$1, $$2}'
@@ -28,6 +29,9 @@ index: migrate ## Download SciFact and build the full index (requires `make db`)
 
 eval: ## Evaluate all strategies, check the baseline and write docs/results.md
 	RAG_DATABASE_URL=$(DATABASE_URL) $(PYTHON) -m rag_eval_lab.evaluation --dataset scifact --check --write-results
+
+eval-mini: migrate ## Evaluate the mini fixture offline (hash embedder), check evals/baseline-mini.json and write the page under evals/reports
+	RAG_DATABASE_URL=$(DATABASE_URL) RAG_EMBEDDER=hash $(PYTHON) -m rag_eval_lab.evaluation --dataset-path tests/fixtures/mini_beir --ingest --check --baseline evals/baseline-mini.json --write-results $(MINI_RESULTS)
 
 baseline: ## Re-record evals/baseline.json and docs/results.md
 	RAG_DATABASE_URL=$(DATABASE_URL) $(PYTHON) -m rag_eval_lab.evaluation --dataset scifact --update-baseline --write-results
