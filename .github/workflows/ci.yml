@@ -177,13 +177,34 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
+      - name: Cache SciFact
+        id: scifact
+        uses: actions/cache/restore@v6
+        with:
+          path: data
+          # Same key as evals-full.yml, so both workflows share the entry. sha256 of the pinned
+          # archive, see DATASETS["scifact"] in src/rag_eval_lab/datasets/beir.py
+          key: scifact-536e14446a0ba56ed1398ab1055f39fe852686ecad24a6306c80c490fa8e0165
+      # The seed container runs as uid 10001, not as the runner user. Open the directory so it can
+      # read a restored copy and replace or create one; the files it writes stay world-readable
+      # for the cache save below.
+      - name: Prepare the data directory
+        run: |
+          mkdir -p data
+          chmod -R a+rwX data
       - name: Start the stack
-        run: docker compose up -d --build --wait
+        run: docker compose -f docker-compose.yml -f docker-compose.ci.yml up -d --build --wait
+      - name: Save SciFact to the cache
+        if: steps.scifact.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: data
+          key: ${{ steps.scifact.outputs.cache-primary-key }}
       - name: Query the API
         run: python examples/search_client.py
       - name: Compose logs
         if: failure()
-        run: docker compose logs
+        run: docker compose -f docker-compose.yml -f docker-compose.ci.yml logs
       - name: Tear down
         if: always()
-        run: docker compose down -v
+        run: docker compose -f docker-compose.yml -f docker-compose.ci.yml down -v

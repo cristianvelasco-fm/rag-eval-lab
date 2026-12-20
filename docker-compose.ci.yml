@@ -1,0 +1,8 @@
+# CI-only override: `docker compose -f docker-compose.yml -f docker-compose.ci.yml up ...`.
+# Bind-mounts the workspace `data/` over the dataset volume of `seed`, so the SciFact archive
+# restored by actions/cache is reused (a valid copy needs no download) and a fresh download can
+# be saved back to the cache. Plain `docker compose up` keeps the named volume.
+services:
+  seed:
+    volumes:
+      - ./data:/data
