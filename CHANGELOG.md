@@ -18,12 +18,33 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   reindexing when nothing that builds it has changed
   ([ADR-0013](docs/adr/0013-fast-pr-ci-nightly-full-evaluation.md)).
 
+- `make rerank-sweep`: a sweep of the reranker's input length (512, 256 and 128 tokens) and
+  depth (100 to 10) for quality, and of threads and batch size for latency, with resumable
+  checkpoints, written to `docs/reranker-sweep.md`
+  ([ADR-0014](docs/adr/0014-reranker-configuration.md)).
+- Settings `RAG_RERANK_DEPTH`, `RAG_RERANKER_MAX_LENGTH`, `RAG_RERANKER_THREADS` and
+  `RAG_RERANKER_BATCH_SIZE`; the reranker rescores only the first `RAG_RERANK_DEPTH` hybrid
+  linear documents and keeps the rest in hybrid order.
+
 ### Changed
 
 - The `evals` CI job is replaced by `evals-mini`, which runs in seconds, so a pull request's CI
   takes about 10 minutes instead of 30 to 60. The SciFact gate no longer runs on every pull
   request ([ADR-0013](docs/adr/0013-fast-pr-ci-nightly-full-evaluation.md), amending
   [ADR-0005](docs/adr/0005-per-row-ci-gate.md)).
+- The reranker defaults to the top 10 candidates on at most 256 tokens, chosen by the sweep
+  with a stated rule. The reranked row moves from 0.687 to 0.715 nDCG@10 (MRR@10 0.654 to
+  0.677; Recall@100 unchanged), still below hybrid linear (0.744, p (Holm) 0.028). The
+  cross-encoder time falls from about 3.4 s to about 190 ms per query, `POST /search` with the
+  reranked strategy from a p50 of 3.6 s to 237 ms, and the full evaluation from about 20 to
+  about 4 minutes. The row label states the depth and the input length
+  ([ADR-0014](docs/adr/0014-reranker-configuration.md)).
+
+### Fixed
+
+- `evals-full` restores the cached index: the database service gets 1 GB of shared memory and
+  the restore runs without parallel index builds, which exhausted the default 64 MB
+  ([ADR-0013](docs/adr/0013-fast-pr-ci-nightly-full-evaluation.md)).
 
 ## [0.4.0] - 2026-12-19
 
