@@ -47,6 +47,9 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   and Dependabot updates the lockfile
   ([ADR-0015](docs/adr/0015-ci-installs-from-the-lockfile.md), amending
   [ADR-0013](docs/adr/0013-fast-pr-ci-nightly-full-evaluation.md)).
+- fastembed 0.10.0 to 0.10.1 in `uv.lock`. The baseline and the results page were re-recorded
+  with an index built by the new version, as [ADR-0015](docs/adr/0015-ci-installs-from-the-lockfile.md)
+  requires; only the embedder and reranker version strings changed, every metric is identical.
 
 ### Fixed
 
