@@ -77,24 +77,20 @@ jobs:
       INDEX_DUMP: ${{ github.workspace }}/index-cache/index.dump
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
+      - uses: astral-sh/setup-uv@v10
         with:
+          version: "0.14.0"
           python-version: "3.12"
-          cache: pip
-      - run: pip install -e ".[dev]"
+          activate-environment: true
+          enable-cache: true
+      - run: uv sync --locked --extra dev
       - name: Cache SciFact
         uses: actions/cache@v6
         with:
           path: data
           # sha256 of the pinned archive, see DATASETS["scifact"] in src/rag_eval_lab/datasets/beir.py
           key: scifact-536e14446a0ba56ed1398ab1055f39fe852686ecad24a6306c80c490fa8e0165
-      - name: Cache embedding model
-        uses: actions/cache@v6
-        with:
-          path: .cache/fastembed
-          # Model ids from src/rag_eval_lab/settings.py and the fastembed version pinned in uv.lock.
-          key: fastembed-bge-small-en-v1.5-ms-marco-MiniLM-L-6-v2-0.10.0
-      - name: Resolve the index cache key
+      - name: Read the fastembed version from uv.lock
         id: key
         run: |
           fastembed=$(awk '/^name = "fastembed"$/ {getline; gsub(/[^0-9.]/, "", $0); print; exit}' uv.lock)
@@ -103,6 +99,12 @@ jobs:
             exit 1
           fi
           echo "fastembed=$fastembed" >> "$GITHUB_OUTPUT"
+      - name: Cache embedding model
+        uses: actions/cache@v6
+        with:
+          path: .cache/fastembed
+          # Model ids from src/rag_eval_lab/settings.py and the fastembed version pinned in uv.lock.
+          key: fastembed-bge-small-en-v1.5-ms-marco-MiniLM-L-6-v2-${{ steps.key.outputs.fastembed }}
       - name: Restore the cached index
         id: index-cache
         uses: actions/cache/restore@v6
