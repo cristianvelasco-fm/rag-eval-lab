@@ -2,7 +2,7 @@
 
 # Retrieval results
 
-Dataset `scifact` (300 queries), index `fixed-256` (256-word windows, 32-word overlap), embedding model `BAAI/bge-small-en-v1.5@fastembed-0.10.0`, pg_search 0.28.2. Each method retrieves the top 100 chunks; a document's score is the maximum over its chunks. Hybrid RRF uses k=60; hybrid linear uses min-max normalisation with weight 0.5 on the dense score. The reranked row rescores the top 10 of the 100 hybrid linear documents with the cross-encoder `Xenova/ms-marco-MiniLM-L-6-v2@fastembed-0.10.0+max_length=256`, using each document's best chunk; it reorders the same 100 documents, so its Recall@100 equals the hybrid linear row. Latency is not part of this page.
+Dataset `scifact` (300 queries), index `fixed-256` (256-word windows, 32-word overlap), embedding model `BAAI/bge-small-en-v1.5@fastembed-0.10.1`, pg_search 0.28.2. Each method retrieves the top 100 chunks; a document's score is the maximum over its chunks. Hybrid RRF uses k=60; hybrid linear uses min-max normalisation with weight 0.5 on the dense score. The reranked row rescores the top 10 of the 100 hybrid linear documents with the cross-encoder `Xenova/ms-marco-MiniLM-L-6-v2@fastembed-0.10.1+max_length=256`, using each document's best chunk; it reorders the same 100 documents, so its Recall@100 equals the hybrid linear row. Latency is not part of this page.
 
 | Strategy | nDCG@10 | MRR@10 | Recall@100 |
 | --- | --- | --- | --- |
@@ -55,7 +55,7 @@ Paired sign-flip randomisation test over the 300 per-query nDCG@10 scores (the a
 make index && make eval
 ```
 
-Commit `bb94a71`, generated 2026-12-20T16:43:55Z.
+Commit `6c3c82d`, generated 2026-12-31T15:50:03Z.
 
 ## Attribution
 
