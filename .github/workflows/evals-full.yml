@@ -2,8 +2,9 @@ name: evals-full
 
 # The full SciFact evaluation: reindexes the corpus (or restores a cached index), runs every
 # strategy and the answer evaluation, and checks evals/baseline.json. It is too slow for every
-# pull request, so it runs nightly, on demand, on pull requests that change the baseline or the
-# results page, and on pull requests labelled `full-eval` (see ADR-0013).
+# pull request, so it runs nightly, on demand, on pull requests that change the baseline, the
+# results page or the lockfile, and on pull requests labelled `full-eval` (see ADR-0013 and
+# ADR-0015).
 on:
   schedule:
     - cron: "30 3 * * *"
@@ -21,17 +22,18 @@ concurrency:
 
 jobs:
   # `on.pull_request.paths` would also filter the `full-eval` label trigger, so the paths are
-  # checked here instead.
+  # checked here instead. A lockfile change can move the numbers (a new embedder, a new
+  # tokenizer), so it counts like a baseline change.
   changes:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
-      baseline: ${{ steps.diff.outputs.baseline }}
+      triggered: ${{ steps.diff.outputs.triggered }}
     steps:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
-      - name: Detect baseline changes
+      - name: Detect baseline and lockfile changes
         id: diff
         env:
           EVENT: ${{ github.event_name }}
@@ -41,16 +43,16 @@ jobs:
           changed=false
           if [ "$EVENT" = "pull_request" ] \
             && git diff --name-only "$BASE_SHA...$HEAD_SHA" \
-              | grep -qxE 'evals/baseline\.json|docs/results\.md'; then
+              | grep -qxE 'evals/baseline\.json|docs/results\.md|uv\.lock'; then
             changed=true
           fi
-          echo "baseline=$changed" >> "$GITHUB_OUTPUT"
+          echo "triggered=$changed" >> "$GITHUB_OUTPUT"
 
   evals:
     needs: changes
     if: >-
       github.event_name != 'pull_request'
-      || needs.changes.outputs.baseline == 'true'
+      || needs.changes.outputs.triggered == 'true'
       || contains(github.event.pull_request.labels.*.name, 'full-eval')
     runs-on: ubuntu-latest
     timeout-minutes: 90
