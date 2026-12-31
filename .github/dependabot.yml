@@ -1,10 +1,11 @@
 version: 2
 updates:
-  # The lower bounds in pyproject.toml express which versions are compatible,
-  # not the latest version available. "increase-if-necessary" only touches a
-  # constraint when a new release falls outside it, so downstream users keep
-  # the widest installable range.
-  - package-ecosystem: "pip"
+  # uv.lock pins what CI and the Docker image install (ADR-0015), so updates
+  # must land there. The lower bounds in pyproject.toml express which versions
+  # are compatible, not the latest version available. "increase-if-necessary"
+  # only touches a constraint when a new release falls outside it, so
+  # downstream users keep the widest installable range.
+  - package-ecosystem: "uv"
     directory: "/"
     schedule:
       interval: "weekly"
