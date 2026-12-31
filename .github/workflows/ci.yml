@@ -20,8 +20,9 @@ jobs:
       - uses: actions/checkout@v7
       # CI installs the versions pinned in uv.lock (`--locked` also fails when the lockfile is
       # stale), so a new upstream release cannot change the numbers between two runs of the same
-      # commit (ADR-0015). The uv version is the one the Dockerfile uses.
-      - uses: astral-sh/setup-uv@v10
+      # commit (ADR-0015). The uv version is the one the Dockerfile uses. setup-uv has no major
+      # tag, so it is pinned to a release and Dependabot bumps it.
+      - uses: astral-sh/setup-uv@v10.4.2
         with:
           version: "0.14.0"
           python-version: "3.12"
@@ -38,7 +39,7 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v10
+      - uses: astral-sh/setup-uv@v10.4.2
         with:
           version: "0.14.0"
           python-version: "3.12"
@@ -57,7 +58,7 @@ jobs:
         python-version: ["3.11", "3.12"]
     steps:
       - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v10
+      - uses: astral-sh/setup-uv@v10.4.2
         with:
           version: "0.14.0"
           python-version: ${{ matrix.python-version }}
@@ -88,7 +89,7 @@ jobs:
       RAG_DATABASE_URL: postgresql+asyncpg://rag:rag@localhost:5432/rag
     steps:
       - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v10
+      - uses: astral-sh/setup-uv@v10.4.2
         with:
           version: "0.14.0"
           python-version: "3.12"
@@ -160,7 +161,7 @@ jobs:
       RAG_EMBEDDER: hash
     steps:
       - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v10
+      - uses: astral-sh/setup-uv@v10.4.2
         with:
           version: "0.14.0"
           python-version: "3.12"
