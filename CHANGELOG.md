@@ -41,6 +41,12 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   reranked strategy from a p50 of 3.6 s to 237 ms, and the full evaluation from about 20 to
   about 4 minutes. The row label states the depth and the input length
   ([ADR-0014](docs/adr/0014-reranker-configuration.md)).
+- CI installs the versions pinned in `uv.lock` with uv instead of resolving the latest
+  compatible ones with pip, so a new upstream release can no longer change the numbers between
+  two runs of the same commit; a pull request that changes `uv.lock` runs the full evaluation,
+  and Dependabot updates the lockfile
+  ([ADR-0015](docs/adr/0015-ci-installs-from-the-lockfile.md), amending
+  [ADR-0013](docs/adr/0013-fast-pr-ci-nightly-full-evaluation.md)).
 
 ### Fixed
 

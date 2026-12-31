@@ -4,13 +4,15 @@ Thanks for your interest in rag-eval-lab. This guide covers the local setup, the
 
 ## Development setup
 
-You need Python 3.11 or 3.12 and Docker (for the database).
+You need Python 3.11 or 3.12, [uv](https://docs.astral.sh/uv/) and Docker (for the database).
 
 ```bash
-pip install -e ".[dev]"
+uv sync --extra dev     # installs the versions pinned in uv.lock, the ones CI uses
 pre-commit install      # ruff and mypy run on every commit
 make db                 # start only the database and wait until it is healthy
 ```
+
+Without uv, `pip install -e ".[dev]"` also works but resolves the latest compatible versions, which can differ from CI. To update a dependency, run `uv lock --upgrade-package <name>` and commit `uv.lock` ([ADR-0015](docs/adr/0015-ci-installs-from-the-lockfile.md)).
 
 Run `make help` to list every target.
 
@@ -37,7 +39,7 @@ make index && make eval
 
 ### Requesting the full evaluation on a pull request
 
-The SciFact evaluation takes too long for every pull request. It runs automatically when a pull request changes `evals/baseline.json` or `docs/results.md`. For any other change that can move retrieval (chunking, SQL, embeddings, fusion, ranking) and for release pull requests, a maintainer adds the `full-eval` label; the `evals-full` workflow then runs on that pull request and on each new push to it. Maintainers can also start it by hand from the Actions tab (`workflow_dispatch`). If the mini baseline has to change, regenerate it with the same flow as the SciFact one:
+The SciFact evaluation takes too long for every pull request. It runs automatically when a pull request changes `evals/baseline.json`, `docs/results.md` or `uv.lock`. For any other change that can move retrieval (chunking, SQL, embeddings, fusion, ranking) and for release pull requests, a maintainer adds the `full-eval` label; the `evals-full` workflow then runs on that pull request and on each new push to it. Maintainers can also start it by hand from the Actions tab (`workflow_dispatch`). If the mini baseline has to change, regenerate it with the same flow as the SciFact one:
 
 ```bash
 RAG_EMBEDDER=hash python -m rag_eval_lab.evaluation --dataset-path tests/fixtures/mini_beir --ingest --update-baseline evals/baseline-mini.json

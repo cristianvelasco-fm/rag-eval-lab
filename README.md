@@ -106,7 +106,7 @@ Stop the stack with `make down` (volumes are kept).
 
 ### Reproduce the full evaluation
 
-Needs Python 3.11 or 3.12 and the project installed (`pip install -e ".[dev]"`).
+Needs Python 3.11 or 3.12 and the project installed (`uv sync --extra dev`).
 
 ```bash
 make db       # start only the database
@@ -233,7 +233,7 @@ The full index is in [docs/adr/README.md](docs/adr/README.md).
 ## Development
 
 ```bash
-pip install -e ".[dev]"
+uv sync --extra dev     # the locked versions CI uses (or: pip install -e ".[dev]", latest compatible versions)
 pre-commit install      # ruff and mypy on commit
 make lint               # ruff check, ruff format --check, mypy (strict)
 make test-unit          # tests that need no database
@@ -241,7 +241,7 @@ make test               # full suite against a separate rag_test database (needs
 make eval-mini          # whole evaluation on the synthetic mini fixture, offline, seconds (needs make db)
 ```
 
-`make test` creates a throwaway `rag_test` database next to `rag` so tests never touch the evaluation index. CI runs lint, mypy, unit tests on Python 3.11 and 3.12 (with coverage reported, not gated), integration tests against ParadeDB, `make eval-mini` (the whole evaluation on a synthetic fixture with the offline embedder, in seconds), and a Docker stack smoke test. A pull request's CI takes about 10 minutes. The full SciFact evaluation (`evals-full.yml`) runs every night, on demand, on pull requests that change the baseline or the results page, and on pull requests with the `full-eval` label; it restores a cached index when nothing that builds it has changed ([ADR-0013](docs/adr/0013-fast-pr-ci-nightly-full-evaluation.md)). Run `make help` for all targets. See [CONTRIBUTING.md](CONTRIBUTING.md) for the workflow. Changes are in [CHANGELOG.md](CHANGELOG.md); vulnerability reporting is in [SECURITY.md](SECURITY.md).
+`make test` creates a throwaway `rag_test` database next to `rag` so tests never touch the evaluation index. CI runs lint, mypy, unit tests on Python 3.11 and 3.12 (with coverage reported, not gated), integration tests against ParadeDB, `make eval-mini` (the whole evaluation on a synthetic fixture with the offline embedder, in seconds), and a Docker stack smoke test. A pull request's CI takes about 10 minutes. The full SciFact evaluation (`evals-full.yml`) runs every night, on demand, on pull requests that change the baseline, the results page or `uv.lock`, and on pull requests with the `full-eval` label; it restores a cached index when nothing that builds it has changed ([ADR-0013](docs/adr/0013-fast-pr-ci-nightly-full-evaluation.md)). Run `make help` for all targets. See [CONTRIBUTING.md](CONTRIBUTING.md) for the workflow. Changes are in [CHANGELOG.md](CHANGELOG.md); vulnerability reporting is in [SECURITY.md](SECURITY.md).
 
 ## Known limitations
 
