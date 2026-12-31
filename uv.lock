@@ -509,7 +509,7 @@ wheels = [
 
 [[package]]
 name = "fastembed"
-version = "0.10.0"
+version = "0.10.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "huggingface-hub" },
@@ -524,9 +524,9 @@ dependencies = [
     { name = "tokenizers" },
     { name = "tqdm" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/01/35/f6aab5d1bdeee5084cb10b7c55967370feb43d8e9a8139f3b0a7bb7649d1/fastembed-0.10.0.tar.gz", hash = "sha256:1822bb6e61bbce2acd26176450b537fef984a03260a5260c870c001aa2712987", size = 137312, upload-time = "2026-12-14T14:10:38.884Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/d6/84/8dcee1a48a30ed9a81bdff3115bc6e1a69731228421b44b6a6869eba67c2/fastembed-0.10.1.tar.gz", hash = "sha256:4c0823c932ba8f5a9773adeed4ec06c1117fa41c0f6ffd49b73c5436b44e4612", size = 140166, upload-time = "2026-12-30T20:01:55.324Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/99/66/f266db67c83a625598a0eab3c9b5343c6ab8f6541ac57306f0d260b59875/fastembed-0.10.0-py3-none-any.whl", hash = "sha256:441aac5bd639e9d2a3297890cdbbed883f38c2ec78e72491ebc89ec74f24af04", size = 185464, upload-time = "2026-12-14T14:10:37.233Z" },
+    { url = "https://files.pythonhosted.org/packages/dd/bd/2b78d0dec9b0ef82041b83b09476451d514940186c80eb60da7ab25ab83c/fastembed-0.10.1-py3-none-any.whl", hash = "sha256:53470a05c6687ba3e65f4b8a711da828a17ea325c4073a79f374222228e5d263", size = 188615, upload-time = "2026-12-30T20:01:53.938Z" },
 ]
 
 [[package]]
